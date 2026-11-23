@@ -25,3 +25,6 @@ def setup_readme():
 
 # download_repressilator() # TODO re-add once IO is fixed
 setup_readme()
+
+# The agent skill's example scripts are run by src/simbio/test_skill.py, not collected.
+collect_ignore = ["skill"]

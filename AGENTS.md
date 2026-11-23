@@ -35,6 +35,7 @@ widening SBML/MathML support.
 | `src/simbio/io/mathML/` | MathML ↔ symbolite (`importer.py`, `exporter.py`, `to_symbolite.py`, `symbol.py`) | Math expression import and export |
 | `src/simbio/io/{biomodels.py,graph/,substitute_by_name.py}` | BioModels fetch, networkx graphs, name-based substitution | Those features |
 | `src/simbio/latex.py` | `model_report` with a reactions section, on top of `poincare.printing.latex` | Reports |
+| `skill/share/agent-skills/dyscolab-modeling/` | simbio's part of the agent skill for users (`references/simbio.md`, `references/simbio-api.md`, `examples/simbio_*.py`), installed as wheel data | Changing public API |
 | Tests | `test_core.py`, `reactions/test_reactions.py`, `io/mathML/test_mathML.py`, `io/sbml/test_importer.py`, `io/sbml/tests/test_sbml_test_suite.py` | Always |
 
 ## Architecture and core abstractions
@@ -181,7 +182,24 @@ changed files.
   poincare must stay importable from `simbio`.
 - Document each motif's reaction scheme in its docstring, and state units
   and the amount/concentration semantics for new constructors.
-- Update CHANGELOG.md, and the README when user-facing usage changes.
+- Update CHANGELOG.md, the agent skill (see Agent skill), and the README when
+  user-facing usage changes.
+
+## Agent skill
+
+simbio ships its part of the `dyscolab-modeling` agent skill, which teaches agents to
+*use* the libraries. poincare owns the skill (`SKILL.md`, the installer
+`poincare.skill`), and its AGENTS.md describes the layout. Here:
+
+- `skill/share/agent-skills/dyscolab-modeling/` holds `references/simbio.md`,
+  `references/simbio-api.md` (the public API inventory) and `examples/simbio_*.py`.
+  `[tool.uv.build-backend] data = { data = "skill" }` installs them to
+  `<prefix>/share/agent-skills/dyscolab-modeling/`, next to poincare's files. Name every
+  new file `simbio*` so it cannot collide with another library's part.
+- `src/simbio/skill.py` re-exports `poincare.skill` (`python -m simbio.skill install`).
+- A public API change updates the reference, the inventory and, if a pattern changes, an
+  example, in the same PR. Every example ends with physics assertions and runs in
+  `src/simbio/test_skill.py`. `conftest.py` keeps pytest from collecting `skill/`.
 
 ## Completion checklist
 

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- simbio ships its part of the `dyscolab-modeling` agent skill (bundled with poincare), installed to `<environment>/share/agent-skills/dyscolab-modeling/`. `python -m simbio.skill` is an alias of `python -m poincare.skill`. Requires `poincare.skill` (unreleased).
 - Added `notebook_report` to show a model report with a reactions section in marimo or Jupyter notebooks. Requires the modular `notebook_report` in poincare (unreleased).
 - `latex_reactions` takes `format="markdown"` to use `$$` display math.
 - fix: the reactions LaTeX block no longer starts with an empty line.

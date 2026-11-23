@@ -41,6 +41,10 @@ io = ["biomodels", "python-libsbml"]
 requires = ["uv_build>=0.9,<0.10"]
 build-backend = "uv_build"
 
+# The dyscolab-modeling agent skill, installed to <prefix>/share/agent-skills/.
+[tool.uv.build-backend]
+data = { data = "skill" }
+
 [tool.pytest.ini_options]
 addopts = ["--import-mode=importlib"]
 
