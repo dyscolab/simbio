@@ -1,14 +1,15 @@
 # Changelog
 
-## Unreleased
+## 1.3.0
 
-- simbio ships its part of the `dyscolab-modeling` agent skill (bundled with poincare), installed to `<environment>/share/agent-skills/dyscolab-modeling/`. `python -m simbio.skill` is an alias of `python -m poincare.skill`. Requires `poincare.skill` (unreleased).
-- Added `notebook_report` to show a model report with a reactions section in marimo or Jupyter notebooks. Requires the modular `notebook_report` in poincare (unreleased).
+- Requires poincare 1.3.0.
+- Added `notebook_report` to show a model report with a reactions section in marimo or Jupyter notebooks.
+- Ships its part of the `dyscolab-modeling` agent skill. `python -m simbio.skill` is an alias of `python -m poincare.skill`.
 - `latex_reactions` takes `format="markdown"` to use `$$` display math.
-- fix: the reactions LaTeX block no longer starts with an empty line.
-- fix: SBML and MathML import work on Python < 3.14 (they failed with `NameError: name 'types' is not defined`).
+- `substitute_by_name` moved from `simbio.io.sbml` to `simbio.io`.
+- fix: SBML and MathML import work on Python < 3.14.
 - fix: MathML function definitions are imported correctly.
-- `substitute_by_name` moved from `simbio.io.sbml.substitute_by_name` to `simbio.io.substitute_by_name`.
+- fix: the reactions LaTeX block no longer starts with an empty line.
 
 ## 1.1.0
 
