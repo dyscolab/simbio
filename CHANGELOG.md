@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- SBML import fails only on libSBML errors, not on warnings, and the error message lists them.
+- SBML ids that are Python keywords are imported with a trailing `_` (for example `lambda_`).
+- A reaction without a kinetic law gets a rate `Parameter` without a value, named `<reaction id>__rate`.
+- A reaction id inside SBML math stands for that reaction's rate.
+
 ## 1.3.1
 
 - Requires poincare 1.3.1. `strip_units` now works on systems whose subsystems contain reactions, including reactions imported from SBML.

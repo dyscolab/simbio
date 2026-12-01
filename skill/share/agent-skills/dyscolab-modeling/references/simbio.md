@@ -187,6 +187,10 @@ Model.k1, Model.X                                    # components named after SB
   reactions.
 - Imported models usually have no pint units. Time is in the model's SBML time units
   (seconds unless the file says otherwise), so pass plain `save_at` arrays.
+- In newer simbio (not on PyPI yet): SBML ids that are Python keywords get a trailing
+  `_` (`lambda` → `Model.lambda_`, or `lambda__` if `lambda_` is already an id). A
+  reaction without a kinetic law gets a rate `Parameter` without a value,
+  `Model.<reaction id>__rate`, which must be given with `Simulator(Model).with_values(...)`.
 - Imported species are plain `Variable`s (not `Species` in `Compartment`s), so volume
   conversions are handled the way the SBML specifies them.
 - The SBML packages `comp`, `fbc`, `groups`, `multi` and `qual`, and a global

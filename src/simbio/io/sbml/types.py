@@ -140,7 +140,7 @@ class Reaction(Base):
     reactants: Sequence[SpeciesReference]
     products: Sequence[SpeciesReference]
     modifiers: list[ModifierSpeciesReference]
-    kinetic_law: KineticLaw
+    kinetic_law: KineticLaw | None
 
 
 @dataclass(kw_only=True)

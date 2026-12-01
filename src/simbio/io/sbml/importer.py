@@ -4,7 +4,7 @@ from dataclasses import replace
 from functools import reduce, singledispatchmethod
 from operator import mul
 from os import PathLike
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import TypeVar
 from itertools import chain
 
@@ -44,9 +44,15 @@ def nan_to_none(x):
 
 
 class DynamicSystem:
-    def __init__(self, *, name_mapper: Callable[[str], str] = lambda x: x):
+    def __init__(
+        self,
+        *,
+        name_mapper: Callable[[str], str] = lambda x: x,
+        reserved: Iterable[str] = (),
+    ):
         self.name_mapping: dict[str, str] = {}
         self.name_mapper = name_mapper
+        self.reserved = set(reserved)
         self.namespace = System.__prepare__(None, ())
         self._annotations = self.namespace.setdefault("__annotations__", {})
 
@@ -54,7 +60,13 @@ class DynamicSystem:
         return type(name, (System,), self.namespace)
 
     def add(self, name: str, value, *, init: bool = True):
-        self.name_mapping[name] = new_name = self.name_mapper(name)
+        new_name = self.name_mapper(name)
+        # A renamed identifier (e.g. a keyword) must not clash with another one.
+        if new_name != name:
+            taken = self.reserved | set(self.name_mapping.values())
+            while new_name in taken:
+                new_name += "_"
+        self.name_mapping[name] = new_name
         self.namespace[new_name] = value
         if init:
             self._annotations[new_name] = type(value)
@@ -86,8 +98,19 @@ def loads(
     ignore_namespaces: Sequence[str] = [],
 ):
     document: libsbml.SBMLDocument = libsbml.readSBMLFromString(sbml)
-    if document.getNumErrors() != 0:
-        raise RuntimeError("error reading the SBML file")
+    errors = [
+        document.getError(i)
+        for i in range(document.getNumErrors())
+        if document.getError(i).getSeverity()
+        in (libsbml.LIBSBML_SEV_ERROR, libsbml.LIBSBML_SEV_FATAL)
+    ]
+    if len(errors) > 0:
+        messages = "\n".join(
+            f"line {e.getLine()}: {e.getMessage().strip()}" for e in errors[:5]
+        )
+        if len(errors) > 5:
+            messages += f"\n... and {len(errors) - 5} more"
+        raise RuntimeError(f"error reading the SBML file:\n{messages}")
 
     ns: libsbml.XMLNamespaces = document.getSBMLNamespaces().getNamespaces()
     namespaces: set[str] = {ns.getPrefix(i) for i in range(ns.getLength())}
@@ -117,13 +140,20 @@ def convert(
 
 def _extra_check(func: Callable[[str], str]):
     def is_python_identifier(x: str) -> str:
-        y = func(x)
+        y: str = func(x)
         if keyword.iskeyword(y):
-            return f".{y}"
+            return f"{y}_"
         else:
             return y
 
     return is_python_identifier
+
+
+def _model_ids(model: types.Model) -> set[str]:
+    components = chain(
+        model.compartments, model.species, model.parameters, model.reactions
+    )
+    return {x.id for x in components if x.id is not None}
 
 
 class SBMLImporter:
@@ -138,7 +168,10 @@ class SBMLImporter:
             raise NotImplementedError("global conversion factor")
 
         self.model = model
-        self.simbio = DynamicSystem(name_mapper=_extra_check(identity_mapper))
+        self.simbio = DynamicSystem(
+            name_mapper=_extra_check(identity_mapper),
+            reserved=_model_ids(model),
+        )
 
         self.use_units = units
         if self.use_units:
@@ -186,7 +219,11 @@ class SBMLImporter:
             case Real(__symboilte_info__=ValueInfo(name=None)):
                 return item
             case MathMLSymbol(__symbolite_info__ = ValueInfo(value = Name(name = name))):
-                return getattr(self.simbio, name)
+                value = getattr(self.simbio, name)
+                if isinstance(value, RateLaw):
+                    # In SBML math, a reaction id stands for its rate.
+                    return value.rate_law
+                return value
             case MathMLSpecialSymbol(__symbolite_info__ = ValueInfo(value = Name(name = name))):
                 return self.get_or_create_independent(name)
             case _:
@@ -299,8 +336,14 @@ class SBMLImporter:
             reactants.append(m)
             products.append(m)
         kinetic_law = r.kinetic_law
-        formula: Real = kinetic_law.math
-        if len(kinetic_law.parameters) > 0:
+        if kinetic_law is None:
+            # SBML leaves the rate undefined: use a Parameter without a value,
+            # to be given when simulating.
+            formula = Parameter(default=None)
+            self.simbio.add(f"{r.id}__rate", formula)
+        else:
+            formula = kinetic_law.math
+        if kinetic_law is not None and len(kinetic_law.parameters) > 0:
             mapping = {}
             for p in kinetic_law.parameters:
                 new_id = f"{r.id}__{p.id}"
@@ -309,7 +352,8 @@ class SBMLImporter:
             formula = substitute_by_name(
                 formula, **mapping
             )
-        formula = substitute(formula, GetAsVariable(self.get))
+        if kinetic_law is not None:
+            formula = substitute(formula, GetAsVariable(self.get))
         rate_law = RateLaw(reactants=reactants, products=products, rate_law=formula)
         for reactant in chain(rate_law.reactants, rate_law.products):
             reactant.__set_name__(cls= rate_law,name= reactant.variable.name,)
