@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.1
+
+- Requires poincare 1.3.1. `strip_units` now works on systems whose subsystems contain reactions, including reactions imported from SBML.
+
 ## 1.3.0
 
 - Requires poincare 1.3.0.
