@@ -1,3 +1,5 @@
+from fractions import Fraction
+
 import libsbml
 from pytest import mark, raises
 from symbolite import translate
@@ -23,6 +25,7 @@ x, y = map(Symbol, ["x", "y"])
         2 * x + y,
         x**2,
         x**0.5,
+        x ** Fraction(1, 2),
         real.cos(x),
         real.sqrt(x),
         real.max(x, y, 1),
@@ -55,6 +58,15 @@ def test_mathML_roundtrip(expr: Symbol):
 def test_mathML_values(formula, expected):
     value = mathMLImporter().convert(libsbml.parseL3Formula(formula))
     assert translate(value, libstd) == expected
+
+
+@mark.parametrize(
+    "formula,expected",
+    [("x^2.0", x**2), ("x^-2.0", x**-2), ("x^2.5", x**2.5), ("2.0*x", 2.0 * x)],
+)
+def test_whole_number_exponents_are_integers(formula, expected):
+    value = mathMLImporter().convert(libsbml.parseL3Formula(formula))
+    assert repr(value) == repr(expected)  # 2 == 2.0
 
 
 def test_undefined_function():

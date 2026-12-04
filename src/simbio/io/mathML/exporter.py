@@ -1,3 +1,4 @@
+from fractions import Fraction
 from functools import singledispatch as dispatch
 
 import libsbml
@@ -190,6 +191,13 @@ def int_to_mathML(x: int):
 def float_to_mathML(x: float):
     node = libsbml.ASTNode(libsbml.AST_REAL)
     node.setValue(x)
+    return node
+
+
+@to_mathML.register
+def fraction_to_mathML(x: Fraction):
+    node = libsbml.ASTNode(libsbml.AST_RATIONAL)
+    node.setValue(x.numerator, x.denominator)
     return node
 
 

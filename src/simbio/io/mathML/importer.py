@@ -1,5 +1,6 @@
 import functools
 from collections import ChainMap
+from fractions import Fraction
 
 import libsbml
 from libsbml import ASTNode
@@ -27,9 +28,25 @@ def get_value(cast_to: type):
     return getter
 
 
+def get_fraction(node: ASTNode):
+    return Fraction(node.getNumerator(), node.getDenominator())
+
+
+def power(func):
+    def impl(base, exponent):
+        # Numbers are real by default in MathML, so x**2 is usually read as x**2.0,
+        # which symbolic libraries do not treat as a polynomial.
+        if isinstance(exponent, float) and exponent.is_integer():
+            exponent = int(exponent)
+        return func(base, exponent)
+
+    return impl
+
+
 def minus(*args):
     if len(args) == 1:
-        return real.neg(*args)
+        (arg,) = args
+        return -arg if isinstance(arg, int | float | Fraction) else real.neg(arg)
     elif len(args) == 2:
         return real.sub(*args)
     else:
@@ -71,11 +88,11 @@ mapper = {
     libsbml.AST_MINUS: minus,
     libsbml.AST_TIMES: real.mul,
     libsbml.AST_DIVIDE: real.truediv,
-    libsbml.AST_POWER: real.pow_op,
+    libsbml.AST_POWER: power(real.pow_op),
     libsbml.AST_INTEGER: get_value(int),
     libsbml.AST_REAL: get_value(float),
     libsbml.AST_REAL_E: get_value(float),
-    libsbml.AST_RATIONAL: get_value(float),
+    libsbml.AST_RATIONAL: get_fraction,
     libsbml.AST_NAME: as_symbol,
     libsbml.AST_NAME_AVOGADRO: "AST_NAME_AVOGADRO",
     libsbml.AST_NAME_TIME: as_special_symbol,
@@ -112,7 +129,7 @@ mapper = {
     libsbml.AST_FUNCTION_LN: real.log,
     libsbml.AST_FUNCTION_LOG: log,
     libsbml.AST_FUNCTION_PIECEWISE: "AST_FUNCTION_PIECEWISE",
-    libsbml.AST_FUNCTION_POWER: real.pow,
+    libsbml.AST_FUNCTION_POWER: power(real.pow),
     libsbml.AST_FUNCTION_ROOT: root,
     libsbml.AST_FUNCTION_SEC: "AST_FUNCTION_SEC",
     libsbml.AST_FUNCTION_SECH: "AST_FUNCTION_SECH",
