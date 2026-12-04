@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Reports break long reactions into lines that fit in the page, split long lists of reactions, and escape underscores in names.
 - SBML initial assignments can depend on variables, time, reactions and components defined by rules. If a parameter is computed from the initial value of a variable `x`, that value becomes the parameter `x__initial`: change it instead of `x` to update both.
 - SBML import no longer rejects models that declare annotation or notes namespaces (RDF, XHTML, CellDesigner, ...). Only SBML packages other than `layout` and `render` raise. Packages unknown to libSBML are ignored with a warning if the model marks them as not required. `ignore_namespaces` takes package names.
 - SBML import fails only on libSBML errors, not on warnings, and the error message lists them.

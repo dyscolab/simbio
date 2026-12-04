@@ -3,33 +3,32 @@ from functools import partial
 from typing import Literal
 
 from poincare import System
-from poincare.printing.latex import Latex, ToLatex, default_sections, normalize_eq
+from poincare.printing.latex import (
+    Latex,
+    ToLatex,
+    default_sections,
+    equation_blocks,
+    normalize_eq,
+)
 from poincare.printing.latex import model_report as _model_report
 from poincare.printing.notebook_display import Markdown, default_notebook_sections
 from poincare.printing.notebook_display import notebook_report as _notebook_report
 from poincare.reactions import RateLaw, Reactant
-from symbolite.ops import substitute
 
 
-def reaction_to_latex(reaction: RateLaw, latex: ToLatex) ->  Latex:
-    lhs = " + ".join(map(lambda x: reactant_to_latex(x, latex), reaction.reactants))
-    rhs = " + ".join(map(lambda x: reactant_to_latex(x, latex), reaction.products))
-    rate_law = normalize_eq(reaction.rate_law, transform=latex.transform, base = latex.system)
-
-    return f"{lhs} &\\rightarrow {rhs},\\quad \\text{{rate:}}\\ {rate_law}"
-
-def reactant_to_latex(reactant: Reactant,latex: ToLatex) ->  Latex:
-    return f"{reactant.stoichiometry if reactant.stoichiometry != 1 else ""} {substitute(reactant.variable, latex.transform)}"
+def reaction_to_latex(reaction: RateLaw, latex: ToLatex) -> tuple[Latex, Latex]:
+    """Left and right sides of a reaction. The right side includes the rate."""
+    lhs = " + ".join(reactant_to_latex(x, latex) for x in reaction.reactants)
+    rhs = " + ".join(reactant_to_latex(x, latex) for x in reaction.products)
+    rate_law = normalize_eq(reaction.rate_law, latex.transform, base=latex.system)
+    return lhs, f"{rhs},\\quad \\text{{rate:}}\\ {rate_law}"
 
 
-def aligned_reactions(model: type[System], latex: ToLatex) -> Latex:
-    lines = ["\\begin{aligned}"]
-    lines.extend(
-        reaction_to_latex(reaction=reaction, latex=latex) + "\\\\"
-        for reaction in model._yield(RateLaw)
-    )
-    lines.append("\\end{aligned}")
-    return "\n".join(lines)
+def reactant_to_latex(reactant: Reactant, latex: ToLatex) -> Latex:
+    name = normalize_eq(reactant.variable, latex.transform, base=latex.system)
+    if reactant.stoichiometry == 1:
+        return name
+    return f"{reactant.stoichiometry} {name}"
 
 
 def latex_reactions(
@@ -41,11 +40,8 @@ def latex_reactions(
     if latex is None:
         transform = transform if transform is not None else {}
         latex = ToLatex(model, transform=transform)
-    aligned = aligned_reactions(model=model, latex=latex)
-    if format == "latex":
-        return "\\[ " + aligned + " \\]"
-    # Markdown renderers escape \[ \], so use $$ display math instead.
-    return "$$\n" + aligned + "\n$$"
+    reactions = (reaction_to_latex(x, latex) for x in model._yield(RateLaw))
+    return equation_blocks(reactions, format=format, relation="\\rightarrow")
 
 
 def model_report(
