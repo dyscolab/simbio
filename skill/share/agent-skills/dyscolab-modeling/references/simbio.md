@@ -193,9 +193,11 @@ Model.k1, Model.X                                    # components named after SB
   `Model.<reaction id>__rate`, which must be given with `Simulator(Model).with_values(...)`.
 - Imported species are plain `Variable`s (not `Species` in `Compartment`s), so volume
   conversions are handled the way the SBML specifies them.
-- The SBML packages `comp`, `fbc`, `groups`, `multi` and `qual`, and a global
-  conversion factor, raise `NotImplementedError`. `layout`/`render` are ignored. Pass
-  `ignore_namespaces=["fbc"]` (for example) to skip a package deliberately.
+- SBML packages (`comp`, `fbc`, `groups`, `multi`, `qual`, ...) and a global
+  conversion factor raise `NotImplementedError`. `layout`/`render` are ignored, and
+  so are, with a warning, packages unknown to libSBML marked `required="false"`. Pass
+  `ignore_namespaces=["fbc"]` (for example) to skip a package deliberately. simbio 1.3 and
+  older also reject annotation namespaces such as `rdf`; skip those the same way.
 - MathML helpers (low level, libsbml AST ↔ symbolite): `simbio.io.mathML.to_mathML(expr)`
   and `simbio.io.mathML.mathMLImporter().convert(node)`.
 - `simbio.io.sbml.substitute_by_name.substitute_by_name(expr, **{"name": value})`

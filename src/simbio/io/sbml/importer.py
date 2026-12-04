@@ -1,5 +1,6 @@
 import keyword
 import math
+import warnings
 from dataclasses import replace
 from functools import reduce, singledispatchmethod
 from operator import mul
@@ -30,10 +31,29 @@ from ..substitute_by_name import substitute_by_name
 
 T = TypeVar("T")
 
-class _Namespaces:
-    SUPPORTED = {""}
-    IGNORED = {"layout", "render"}
-    UNSUPPORTED = {"comp", "fbc", "groups", "multi", "qual"}
+# SBML packages that can be ignored. Any other package raises.
+# libsbml reports l3v2extendedmath for every L3V2 model. Its operators are
+# checked one by one when converting the math.
+_IGNORED_PACKAGES = {"layout", "render", "l3v2extendedmath"}
+
+
+def _get_packages(document: libsbml.SBMLDocument) -> tuple[set[str], set[str]]:
+    """Names of the SBML packages used by a document, and of those safe to ignore.
+
+    Other XML namespaces, such as those of annotations and notes, are not packages.
+    Packages that libsbml does not implement are safe to ignore if the document marks
+    them as not required, which means that they do not change the core math.
+    """
+    known = {
+        document.getPlugin(i).getPackageName() for i in range(document.getNumPlugins())
+    }
+    # Packages that libsbml does not implement have no plugin, only a URI:
+    # http://www.sbml.org/sbml/level3/version1/<name>/version1
+    unknown = {True: set(), False: set()}
+    for i in range(document.getNumUnknownPackages()):
+        uri = document.getUnknownPackageURI(i)
+        unknown[document.getPackageRequired(uri)].add(uri.split("/")[-2])
+    return known | unknown[True], unknown[False]
 
 
 def nan_to_none(x):
@@ -103,6 +123,8 @@ def loads(
         for i in range(document.getNumErrors())
         if document.getError(i).getSeverity()
         in (libsbml.LIBSBML_SEV_ERROR, libsbml.LIBSBML_SEV_FATAL)
+        # Unknown required packages are checked below.
+        and document.getError(i).getErrorId() != libsbml.RequiredPackagePresent
     ]
     if len(errors) > 0:
         messages = "\n".join(
@@ -112,13 +134,18 @@ def loads(
             messages += f"\n... and {len(errors) - 5} more"
         raise RuntimeError(f"error reading the SBML file:\n{messages}")
 
-    ns: libsbml.XMLNamespaces = document.getSBMLNamespaces().getNamespaces()
-    namespaces: set[str] = {ns.getPrefix(i) for i in range(ns.getLength())}
-    namespaces.difference_update(_Namespaces.IGNORED)
-    namespaces.difference_update(_Namespaces.SUPPORTED)
-    namespaces.difference_update(ignore_namespaces)
-    if len(namespaces) > 0:
-        raise NotImplementedError(f"Unsupported SBML namespaces: {namespaces}")
+    packages, not_required = _get_packages(document)
+    packages -= _IGNORED_PACKAGES.union(ignore_namespaces)
+    if len(packages) > 0:
+        raise NotImplementedError(
+            f"Unsupported SBML packages: {', '.join(sorted(packages))}"
+        )
+    not_required.difference_update(ignore_namespaces)
+    if len(not_required) > 0:
+        warnings.warn(
+            f"Ignored non-required SBML packages: {', '.join(sorted(not_required))}",
+            stacklevel=2,
+        )
 
     model: libsbml.Model = document.getModel()
     converted_model: types.Model = from_libsbml.Converter().convert(model)

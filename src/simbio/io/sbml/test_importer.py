@@ -1,8 +1,9 @@
 import math
+import warnings
 
 import libsbml
 import numpy as np
-from pytest import mark, param, raises
+from pytest import mark, param, raises, warns
 
 from ... import Parameter, Simulator, Variable
 from . import types
@@ -241,3 +242,53 @@ def test_reaction_id_in_math_is_its_rate():
         .solve(save_at=np.linspace(0, 2, 5))
     )
     np.testing.assert_allclose(result["flux"], 2 * 0.5 * result["A"])
+
+
+def _with_root_attributes(attributes: str) -> str:
+    return _sbml("").replace('level="3" version="2"', f'level="3" version="2" {attributes}')
+
+
+def test_annotation_namespaces_are_ignored():
+    sbml = _with_root_attributes(
+        'xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" '
+        'xmlns:html="http://www.w3.org/1999/xhtml" '
+        'xmlns:celldesigner="http://www.sbml.org/2001/ns/celldesigner"'
+    )
+    loads(sbml, name="model")
+
+
+@mark.parametrize("prefix", ["fbc", "other"])
+def test_unsupported_package(prefix):
+    # The prefix is arbitrary: the package is identified by its URI.
+    sbml = _with_root_attributes(
+        f'xmlns:{prefix}="http://www.sbml.org/sbml/level3/version1/fbc/version2" '
+        f'{prefix}:required="false"'
+    ).replace('<model id="m">', f'<model id="m" {prefix}:strict="false">')
+    with raises(NotImplementedError, match="fbc"):
+        loads(sbml, name="model")
+    loads(sbml, name="model", ignore_namespaces=["fbc"])
+
+
+@mark.parametrize("prefix", ["arrays", "other"])
+def test_required_package_unknown_to_libsbml(prefix):
+    sbml = _with_root_attributes(
+        f'xmlns:{prefix}="http://www.sbml.org/sbml/level3/version1/arrays/version1" '
+        f'{prefix}:required="true"'
+    )
+    with raises(NotImplementedError, match="arrays"):
+        loads(sbml, name="model")
+    loads(sbml, name="model", ignore_namespaces=["arrays"])
+
+
+def test_unrequired_package_unknown_to_libsbml():
+    # required="false" means that the package does not change the core math.
+    sbml = _with_root_attributes(
+        'xmlns:new="http://www.sbml.org/sbml/level3/version1/new/version1" '
+        'new:required="false"'
+    )
+    with warns(UserWarning, match="Ignored non-required SBML packages: new"):
+        loads(sbml, name="model")
+    # No warning if it is ignored deliberately.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        loads(sbml, name="model", ignore_namespaces=["new"])
