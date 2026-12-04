@@ -210,6 +210,7 @@ class SBMLImporter:
 
         self.species = {s.id: s for s in model.species}
         self.initials = {i.id: i for i in model.initial_assignments}
+        self.initial_parameters: dict[str, Parameter | None] = {}
         self.algebraic_rules: Sequence[types.AlgebraicRule] = []
         self.assignment_rules: Mapping[types.ID, types.AssignmentRule] = {}
         self.rate_rules: Mapping[types.ID, types.RateRule] = {}
@@ -230,12 +231,17 @@ class SBMLImporter:
             self.add_parameter(x)
         for x in model.species:
             self.add_species(x)
-        for x in model.initial_assignments:
-            self.add_initial_assignment(x)
         for x in model.reactions:
             self.add_reaction(x)
         for r in model.rules:
             self.add(r)
+        # Initial assignments can refer to reactions and to components defined by rules.
+        # Parameters go last, as they can use the initial values of variables.
+        for x in sorted(
+            model.initial_assignments,
+            key=lambda x: not isinstance(self.get_symbol(x.symbol), Species),
+        ):
+            self.add_initial_assignment(x)
         for a in model.constraints:
             self.add_constaint(a)
         for a in model.events:
@@ -440,19 +446,56 @@ class SBMLImporter:
         component = self.get_symbol(a.symbol)
         value = substitute(a.math, GetAsVariable(self.get))
 
-        if depends_on_at_least_one_variable_or_time(value):
-            raise NotImplementedError("initial conditions must by constant")
-
         if value is None:
             return
         if isinstance(component, Species):
-            component.initial = value
+            # It can follow changes to the initial values of other variables.
+            component.initial = self.at_initial_time(value, keep_variables=True)
         elif isinstance(component, Constant | Parameter):
-            component.default = value
+            component.default = self.at_initial_time(value)
         else:
             raise TypeError(
                 f"cannot perform initial assignment for {a.symbol} of type {type(component)}"
             )
+
+    def at_initial_time(self, value, *, keep_variables: bool = False):
+        """Replace variables and time in an expression by their initial values.
+
+        A Parameter that depends on variables or time changes during the simulation,
+        but an SBML initial assignment is evaluated only once, at time 0.
+        The initial value of a variable is also evaluated once, so it can keep variables.
+        """
+        if not depends_on_at_least_one_variable_or_time(value):
+            return value
+
+        def get(item, default=None):
+            match item:
+                case Independent():
+                    return 0
+                case Species():
+                    return item if keep_variables else self.get_or_create_initial(item)
+                case Parameter() if depends_on_at_least_one_variable_or_time(item):
+                    return self.at_initial_time(
+                        item.default, keep_variables=keep_variables
+                    )
+                case _:
+                    return item
+
+        return substitute(value, GetAsVariable(get))
+
+    def get_or_create_initial(self, variable: Species) -> Parameter:
+        """Parameter with the initial value of a variable, shared with the variable."""
+        if variable.name not in self.initial_parameters:
+            self.initial_parameters[variable.name] = None  # in progress
+            parameter = Parameter(default=self.at_initial_time(variable.initial))
+            ids = {v: k for k, v in self.simbio.name_mapping.items()}
+            self.simbio.add(f"{ids[variable.name]}__initial", parameter)
+            variable.initial = parameter
+            self.initial_parameters[variable.name] = parameter
+        parameter = self.initial_parameters[variable.name]
+        if parameter is None:
+            raise ValueError(f"the initial value of {variable.name} depends on itself")
+        return parameter
 
     @add.register
     def add_assignment_rule(self, r: types.AssignmentRule):

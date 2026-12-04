@@ -292,3 +292,121 @@ def test_unrequired_package_unknown_to_libsbml():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         loads(sbml, name="model", ignore_namespaces=["new"])
+
+
+def _math(content: str) -> str:
+    return f'<math xmlns="http://www.w3.org/1998/Math/MathML">{content}</math>'
+
+
+def _initial_assignments(**kwargs: str) -> str:
+    assignments = "".join(
+        f'<initialAssignment symbol="{k}">{_math(v)}</initialAssignment>'
+        for k, v in kwargs.items()
+    )
+    return f"<listOfInitialAssignments>{assignments}</listOfInitialAssignments>"
+
+
+# A decays into B with rate k * A.
+_DECAY = _REACTION.format(
+    kinetic_law="<kineticLaw>"
+    + _math("<apply><times/><ci> k </ci><ci> A </ci></apply>")
+    + "</kineticLaw>"
+)
+_K = '<parameter id="k" value="0.5" constant="true"/>'
+
+
+def _solve(system, values=None):
+    return Simulator(system).with_values(values or {}).solve(save_at=np.linspace(0, 2, 5))
+
+
+def test_initial_assignment_of_variable_from_variable():
+    body = (
+        _DECAY
+        + f"<listOfParameters>{_K}</listOfParameters>"
+        + _initial_assignments(B="<apply><times/><cn> 2 </cn><ci> A </ci></apply>")
+    )
+    system = loads(_sbml(body), name="model")
+    assert _solve(system)["B"][0] == 2
+    assert _solve(system, {system.A: 5.0})["B"][0] == 10
+    assert _solve(system, {system.B: 7.0})["B"][0] == 7
+
+
+@mark.parametrize(
+    "math",
+    [
+        "<apply><times/><cn> 2 </cn><ci> A </ci></apply>",
+        "<ci> twice </ci>",  # assignment rule: 2 * A
+        "<apply><times/><cn> 4 </cn><ci> R1 </ci></apply>",  # reaction: 0.5 * A
+        """<apply><plus/>
+        <apply><times/><cn> 2 </cn><ci> A </ci></apply>
+        <csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/time"> t </csymbol>
+        </apply>""",
+    ],
+)
+def test_initial_assignment_of_parameter_is_constant(math):
+    body = (
+        _DECAY
+        + f"""<listOfParameters>{_K}
+        <parameter id="p" constant="true"/>
+        <parameter id="twice" constant="false"/>
+        <parameter id="z" value="0" constant="false"/>
+        </listOfParameters>"""
+        + _initial_assignments(p=math)
+        + '<listOfRules><assignmentRule variable="twice">'
+        + _math("<apply><times/><cn> 2 </cn><ci> A </ci></apply>")
+        + '</assignmentRule><rateRule variable="z">'
+        + _math("<ci> p </ci>")
+        + "</rateRule></listOfRules>"
+    )
+    system = loads(_sbml(body), name="model")
+
+    # z' = p is a line only if p does not follow A.
+    result = _solve(system)
+    np.testing.assert_allclose(result["z"], 2 * result["time"], atol=1e-6)
+    np.testing.assert_allclose(result["A"], np.exp(-0.5 * result["time"]), rtol=1e-3)
+
+    # A__initial sets both the variable and what was computed from it.
+    result = _solve(system, {system.A__initial: 5.0})
+    np.testing.assert_allclose(result["z"], 10 * result["time"], atol=1e-6)
+    assert result["A"][0] == 5
+
+
+@mark.parametrize("initials", [{"A": "A"}, {"A": "B", "B": "A"}])
+def test_circular_initial_assignments(initials):
+    body = (
+        _DECAY
+        + f'<listOfParameters>{_K}<parameter id="p" constant="true"/></listOfParameters>'
+        + _initial_assignments(
+            p="<ci> A </ci>",
+            **{
+                k: f"<apply><times/><cn> 2 </cn><ci> {v} </ci></apply>"
+                for k, v in initials.items()
+            },
+        )
+    )
+    with raises(ValueError, match="initial value of A depends on itself"):
+        loads(_sbml(body), name="model")
+
+
+@mark.parametrize("via_rule", [False, True])
+def test_time_in_initial_assignments_is_zero(via_rule):
+    time = (
+        '<csymbol encoding="text" '
+        'definitionURL="http://www.sbml.org/sbml/symbols/time"> t </csymbol>'
+    )
+    value = "<ci> q </ci>" if via_rule else f"<apply><plus/><cn> 3 </cn>{time}</apply>"
+    body = (
+        _DECAY
+        + f"""<listOfParameters>{_K}
+        <parameter id="q" constant="false"/>
+        </listOfParameters>"""
+        + _initial_assignments(A=value, k=value)
+        + '<listOfRules><assignmentRule variable="q">'
+        + _math(f"<apply><plus/><cn> 3 </cn>{time}</apply>")
+        + "</assignmentRule></listOfRules>"
+    )
+    sim = Simulator(loads(_sbml(body), name="model"))
+    for t_span in [(0, 1), (10, 11)]:
+        problem = sim.create_problem(t_span=t_span)
+        np.testing.assert_allclose(problem.y, [3, 0])  # A, B
+        np.testing.assert_allclose(problem.p, [3])  # k

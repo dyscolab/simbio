@@ -191,6 +191,9 @@ Model.k1, Model.X                                    # components named after SB
   `_` (`lambda` → `Model.lambda_`, or `lambda__` if `lambda_` is already an id). A
   reaction without a kinetic law gets a rate `Parameter` without a value,
   `Model.<reaction id>__rate`, which must be given with `Simulator(Model).with_values(...)`.
+- In newer simbio (not on PyPI yet): if an SBML initial assignment computes a parameter from
+  the initial value of `X`, that value becomes the parameter `Model.X__initial`. Set
+  `X__initial` with `with_values` to update both. Setting `X` leaves the parameter unchanged.
 - Imported species are plain `Variable`s (not `Species` in `Compartment`s), so volume
   conversions are handled the way the SBML specifies them.
 - SBML packages (`comp`, `fbc`, `groups`, `multi`, `qual`, ...) and a global
