@@ -8,7 +8,7 @@ from symbolite.core.symbolite_object import get_symbolite_info
 from symbolite.core.value import Value
 
 from ..substitute_by_name import substitute_by_name
-from .symbol import MathMLSpecialSymbol, MathMLSymbol
+from .symbol import MathMLSpecialSymbol, MathMLSymbol, rate_of
 
 
 def as_symbol(node: libsbml.ASTNode):
@@ -54,6 +54,11 @@ def log(*args):
             raise TypeError(f"unexpected arguments for log: {args}")
 
 
+def quotient(dividend, divisor):
+    # MathML rounds towards zero: the remainder has the sign of the dividend.
+    return real.trunc(real.truediv(dividend, divisor))
+
+
 def reduced(func):
     def impl(*args):
         return functools.reduce(func, args)
@@ -70,7 +75,7 @@ mapper = {
     libsbml.AST_INTEGER: get_value(int),
     libsbml.AST_REAL: get_value(float),
     libsbml.AST_REAL_E: get_value(float),
-    libsbml.AST_RATIONAL: "AST_RATIONAL",
+    libsbml.AST_RATIONAL: get_value(float),
     libsbml.AST_NAME: as_symbol,
     libsbml.AST_NAME_AVOGADRO: "AST_NAME_AVOGADRO",
     libsbml.AST_NAME_TIME: as_special_symbol,
@@ -126,11 +131,11 @@ mapper = {
     libsbml.AST_RELATIONAL_LT: real.lt,
     libsbml.AST_RELATIONAL_NEQ: reduced(real.ne),
     libsbml.AST_END_OF_CORE: "AST_END_OF_CORE",
-    libsbml.AST_FUNCTION_MAX: "AST_FUNCTION_MAX",
-    libsbml.AST_FUNCTION_MIN: "AST_FUNCTION_MIN",
-    libsbml.AST_FUNCTION_QUOTIENT: "AST_FUNCTION_QUOTIENT",
-    libsbml.AST_FUNCTION_RATE_OF: "AST_FUNCTION_RATE_OF",
-    libsbml.AST_FUNCTION_REM: "AST_FUNCTION_REM",
+    libsbml.AST_FUNCTION_MAX: real.max,
+    libsbml.AST_FUNCTION_MIN: real.min,
+    libsbml.AST_FUNCTION_QUOTIENT: quotient,
+    libsbml.AST_FUNCTION_RATE_OF: rate_of,
+    libsbml.AST_FUNCTION_REM: real.fmod,
     libsbml.AST_LOGICAL_IMPLIES: "AST_LOGICAL_IMPLIES",
     libsbml.AST_CSYMBOL_FUNCTION: "AST_CSYMBOL_FUNCTION",
     libsbml.AST_DISTRIB_FUNCTION_NORMAL: "AST_DISTRIB_FUNCTION_NORMAL",
@@ -223,14 +228,17 @@ mapper = {
 
 class mathMLImporter:
     def __init__(self) -> None:
-        self.mapper = ChainMap({}, mapper)
+        self.mapper = ChainMap({libsbml.AST_FUNCTION: {}}, mapper)
 
     def convert(self, node: libsbml.ASTNode):
         func = self.mapper[node.getType()]
         if isinstance(func, str):
             raise NotImplementedError(func)
         elif isinstance(func, dict):
-            func = func[node.getName()]
+            name = node.getName()
+            if name not in func:
+                raise NotImplementedError(f"function {name!r} is not defined")
+            func = func[name]
 
         if node.getNumChildren() > 0:
             return func(*self.yield_children(node))
@@ -275,9 +283,6 @@ class mathMLImporter:
         return func
 
     def add_function(self, name: str, func):
-        if self.mapper[libsbml.AST_FUNCTION] == "AST_FUNCTION":
-            self.mapper[libsbml.AST_FUNCTION] = {}
-
         self.mapper[libsbml.AST_FUNCTION][name] = func
 
 

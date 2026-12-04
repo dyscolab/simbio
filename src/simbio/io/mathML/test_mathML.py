@@ -1,8 +1,12 @@
-from pytest import mark
+import libsbml
+from pytest import mark, raises
+from symbolite import translate
 from symbolite.abstract import real
+from symbolite.impl import libstd
 
 from . import mathMLImporter, to_mathML
 from .symbol import MathMLSymbol as Symbol
+from .symbol import rate_of
 
 x, y = map(Symbol, ["x", "y"])
 
@@ -21,6 +25,10 @@ x, y = map(Symbol, ["x", "y"])
         x**0.5,
         real.cos(x),
         real.sqrt(x),
+        real.max(x, y, 1),
+        real.min(x, y),
+        real.fmod(x, y),
+        rate_of(x),
         x < 1,
         x < y,
         ~x,
@@ -32,10 +40,29 @@ def test_mathML_roundtrip(expr: Symbol):
     assert expr2 == expr
 
 
-def test_compile_function():
-    import libsbml
-    from pytest import raises
+@mark.parametrize(
+    "formula,expected",
+    [
+        ("(1/2)", 0.5),
+        ("max(-5, 2, 1)", 2),
+        ("min(3)", 3),
+        ("quotient(9, 2)", 4),
+        ("quotient(-9, 2)", -4),
+        ("rem(9, 2)", 1),
+        ("rem(-9, 2)", -1),
+    ],
+)
+def test_mathML_values(formula, expected):
+    value = mathMLImporter().convert(libsbml.parseL3Formula(formula))
+    assert translate(value, libstd) == expected
 
+
+def test_undefined_function():
+    with raises(NotImplementedError, match="'f' is not defined"):
+        mathMLImporter().convert(libsbml.parseL3Formula("f(x)"))
+
+
+def test_compile_function():
     ast = libsbml.parseL3Formula("lambda(a, b, a * b + 2)")
     importer = mathMLImporter()
     func = importer.compile_function("my_func", ast)

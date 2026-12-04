@@ -3,7 +3,7 @@ import math
 import warnings
 from dataclasses import replace
 from functools import reduce, singledispatchmethod
-from operator import mul
+from operator import add, mul
 from os import PathLike
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import TypeVar
@@ -13,7 +13,10 @@ import libsbml
 import pint
 from poincare.compile import depends_on_at_least_one_variable_or_time
 from symbolite import Real, substitute
-from symbolite.core.value import ValueInfo, Name
+from symbolite.core.call import Call
+from symbolite.core.symbolite_object import get_symbolite_info
+from symbolite.core.value import Name, ValueInfo
+from symbolite.ops.traversal import KEEP, transform
 
 from ... import (
     System,
@@ -25,7 +28,7 @@ from ... import (
     initial,
 )
 from ... import Variable as Species # TODO: handle propperly
-from ..mathML.symbol import MathMLSpecialSymbol, MathMLSymbol
+from ..mathML.symbol import MathMLSpecialSymbol, MathMLSymbol, rate_of
 from . import from_libsbml, types
 from ..substitute_by_name import substitute_by_name
 
@@ -210,6 +213,8 @@ class SBMLImporter:
 
         self.species = {s.id: s for s in model.species}
         self.initials = {i.id: i for i in model.initial_assignments}
+        self.rates: dict[types.ID, Real | float | None] = {}
+        self.rates_in_progress: set[types.ID] = set()
         self.initial_parameters: dict[str, Parameter | None] = {}
         self.algebraic_rules: Sequence[types.AlgebraicRule] = []
         self.assignment_rules: Mapping[types.ID, types.AssignmentRule] = {}
@@ -261,6 +266,64 @@ class SBMLImporter:
                 return self.get_or_create_independent(name)
             case _:
                 return item
+
+    def resolve(self, math):
+        """Replace the symbols in SBML math by the components of the model."""
+        value = substitute(math, GetAsVariable(self.get))
+        return transform(value, self.replace_rate_of)
+
+    def replace_rate_of(self, node):
+        if not isinstance(node, Real):
+            return KEEP
+        call = get_symbolite_info(node).value
+        if not isinstance(call, Call) or get_symbolite_info(call).func is not rate_of:
+            return KEEP
+        (component,) = get_symbolite_info(call).args
+        return self.get_rate_of(component)
+
+    def get_rate_of(self, component) -> Real | float:
+        """Time derivative of a component, as an expression that can be used anywhere."""
+        if not isinstance(component, Species | Parameter):
+            raise NotImplementedError(f"rateOf of {type(component)}")
+        id = self.get_id(component)
+        if id in self.assignment_rules:
+            raise NotImplementedError("rateOf a component with an assignment rule")
+        if id in self.rate_rules:
+            rate = self.get_rate(self.rate_rules[id])
+            return 0 if rate is None else rate
+
+        species = self.species.get(id)
+        if species is None or species.boundary_condition or species.constant:
+            return 0
+        terms = []
+        for r in self.model.reactions:
+            stoichiometry = sum(
+                sign * (1 if s.stoichiometry is None else s.stoichiometry)
+                for sign, references in ((-1, r.reactants), (1, r.products))
+                for s in references
+                if s.species == id
+            )
+            if stoichiometry != 0:
+                terms.append(stoichiometry * self.get_rate(r))
+        return reduce(add, terms) if len(terms) > 0 else 0
+
+    def get_rate(self, x: types.Reaction | types.RateRule):
+        """Rate of a reaction or rate rule, which rateOf can need before it is added."""
+        id = x.id if isinstance(x, types.Reaction) else x.variable
+        if id not in self.rates:
+            if id in self.rates_in_progress:
+                raise ValueError(f"the rate of {id} depends on itself")
+            self.rates_in_progress.add(id)
+            if isinstance(x, types.Reaction):
+                self.rates[id] = self.create_reaction_rate(x)
+            else:
+                self.rates[id] = self.resolve(x.math)
+        return self.rates[id]
+
+    def get_id(self, component: Species | Parameter) -> types.ID:
+        """SBML id of a component, which can have a different name."""
+        ids = {v: k for k, v in self.simbio.name_mapping.items()}
+        return ids[component.name]
 
     def get_unit_from_registry(self, u: types.Unit) -> pint.Quantity:
         unit = getattr(self.unit_registry, u.kind.name)
@@ -348,6 +411,22 @@ class SBMLImporter:
         else:
             return Reactant(species)
 
+    def create_reaction_rate(self, r: types.Reaction) -> Real | float:
+        kinetic_law = r.kinetic_law
+        if kinetic_law is None:
+            # SBML leaves the rate undefined: use a Parameter without a value,
+            # to be given when simulating.
+            rate = Parameter(default=None)
+            self.simbio.add(f"{r.id}__rate", rate)
+            return rate
+
+        mapping = {}
+        for p in kinetic_law.parameters:
+            new_id = f"{r.id}__{p.id}"
+            self.add_parameter(replace(p, id=new_id))
+            mapping[p.id] = MathMLSymbol(new_id)
+        return self.resolve(substitute_by_name(kinetic_law.math, **mapping))
+
     @add.register
     def add_reaction(self, r: types.Reaction):
         if r.fast:
@@ -368,25 +447,7 @@ class SBMLImporter:
         for m in modifiers:
             reactants.append(m)
             products.append(m)
-        kinetic_law = r.kinetic_law
-        if kinetic_law is None:
-            # SBML leaves the rate undefined: use a Parameter without a value,
-            # to be given when simulating.
-            formula = Parameter(default=None)
-            self.simbio.add(f"{r.id}__rate", formula)
-        else:
-            formula = kinetic_law.math
-        if kinetic_law is not None and len(kinetic_law.parameters) > 0:
-            mapping = {}
-            for p in kinetic_law.parameters:
-                new_id = f"{r.id}__{p.id}"
-                self.add_parameter(replace(p, id=new_id))
-                mapping[p.id] = MathMLSymbol(new_id)  
-            formula = substitute_by_name(
-                formula, **mapping
-            )
-        if kinetic_law is not None:
-            formula = substitute(formula, GetAsVariable(self.get))
+        formula = self.get_rate(r)
         rate_law = RateLaw(reactants=reactants, products=products, rate_law=formula)
         for reactant in chain(rate_law.reactants, rate_law.products):
             reactant.__set_name__(cls= rate_law,name= reactant.variable.name,)
@@ -444,7 +505,7 @@ class SBMLImporter:
     @add.register
     def add_initial_assignment(self, a: types.InitialAssignment):
         component = self.get_symbol(a.symbol)
-        value = substitute(a.math, GetAsVariable(self.get))
+        value = self.resolve(a.math)
 
         if value is None:
             return
@@ -488,8 +549,7 @@ class SBMLImporter:
         if variable.name not in self.initial_parameters:
             self.initial_parameters[variable.name] = None  # in progress
             parameter = Parameter(default=self.at_initial_time(variable.initial))
-            ids = {v: k for k, v in self.simbio.name_mapping.items()}
-            self.simbio.add(f"{ids[variable.name]}__initial", parameter)
+            self.simbio.add(f"{self.get_id(variable)}__initial", parameter)
             variable.initial = parameter
             self.initial_parameters[variable.name] = parameter
         parameter = self.initial_parameters[variable.name]
@@ -503,7 +563,7 @@ class SBMLImporter:
         if any(r.variable == c.id for c in self.model.compartments):
             raise NotImplementedError("assignment rules for compartments")
 
-        value = substitute(r.math, GetAsVariable(self.get))
+        value = self.resolve(r.math)
         if value is None:
             return
         elif isinstance(value, RateLaw):
@@ -514,7 +574,7 @@ class SBMLImporter:
     @add.register
     def add_rate_rule(self, r: types.RateRule):
         species = self.get_symbol(r.variable, Species)
-        value: Real = substitute(r.math, GetAsVariable(self.get))
+        value = self.get_rate(r)
         if value is None:
             return
         elif isinstance(value, RateLaw):

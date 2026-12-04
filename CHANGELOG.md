@@ -8,6 +8,7 @@
 - SBML ids that are Python keywords are imported with a trailing `_` (for example `lambda_`).
 - A reaction without a kinetic law gets a rate `Parameter` without a value, named `<reaction id>__rate`.
 - A reaction id inside SBML math stands for that reaction's rate.
+- SBML import supports `max`, `min`, `rem`, `quotient`, `rateOf` and rational numbers. Calls to functions that the model does not define raise an error with the function's name.
 
 ## 1.3.1
 

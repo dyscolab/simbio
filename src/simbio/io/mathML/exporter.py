@@ -8,6 +8,8 @@ from symbolite.core.value import Value, Name
 from symbolite.core.call import Call
 from symbolite.core.symbolite_object import get_symbolite_info
 
+from .symbol import rate_of
+
 mapper = {
     real.add: libsbml.AST_PLUS,
     real.sub: libsbml.AST_MINUS,
@@ -74,11 +76,11 @@ mapper = {
     real.lt: libsbml.AST_RELATIONAL_LT,
     real.ne: libsbml.AST_RELATIONAL_NEQ,
     "AST_END_OF_CORE": libsbml.AST_END_OF_CORE,
-    "AST_FUNCTION_MAX": libsbml.AST_FUNCTION_MAX,
-    "AST_FUNCTION_MIN": libsbml.AST_FUNCTION_MIN,
+    real.max: libsbml.AST_FUNCTION_MAX,
+    real.min: libsbml.AST_FUNCTION_MIN,
     "AST_FUNCTION_QUOTIENT": libsbml.AST_FUNCTION_QUOTIENT,
-    "AST_FUNCTION_RATE_OF": libsbml.AST_FUNCTION_RATE_OF,
-    "AST_FUNCTION_REM": libsbml.AST_FUNCTION_REM,
+    rate_of: libsbml.AST_FUNCTION_RATE_OF,
+    real.fmod: libsbml.AST_FUNCTION_REM,
     "AST_LOGICAL_IMPLIES": libsbml.AST_LOGICAL_IMPLIES,
     "AST_CSYMBOL_FUNCTION": libsbml.AST_CSYMBOL_FUNCTION,
     "AST_DISTRIB_FUNCTION_NORMAL": libsbml.AST_DISTRIB_FUNCTION_NORMAL,

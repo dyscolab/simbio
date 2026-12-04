@@ -1,5 +1,6 @@
 from symbolite import Real
 from symbolite import translate
+from symbolite.core.function import UnaryFunction
 from typing import Any
 import types
 
@@ -9,6 +10,10 @@ class MathMLSpecialSymbol(Real):
 
 class MathMLSymbol(Real):
     pass
+
+
+# Time derivative of a component. It is replaced when importing the model.
+rate_of = UnaryFunction("rate_of", "mathml", output_type=Real)
 
 
 @translate.register(MathMLSymbol)

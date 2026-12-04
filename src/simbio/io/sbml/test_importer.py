@@ -410,3 +410,35 @@ def test_time_in_initial_assignments_is_zero(via_rule):
         problem = sim.create_problem(t_span=t_span)
         np.testing.assert_allclose(problem.y, [3, 0])  # A, B
         np.testing.assert_allclose(problem.p, [3])  # k
+
+
+def _rate_of(id: str) -> str:
+    return (
+        '<apply><csymbol encoding="text" '
+        'definitionURL="http://www.sbml.org/sbml/symbols/rateOf"> rateOf </csymbol>'
+        f"<ci> {id} </ci></apply>"
+    )
+
+
+def _rules(**rules: str) -> str:
+    return (
+        '<listOfParameters><parameter id="p" value="1" constant="false"/>'
+        '<parameter id="q" value="1" constant="false"/></listOfParameters><listOfRules>'
+        + "".join(
+            f'<rateRule variable="{k}">{_math(v)}</rateRule>' for k, v in rules.items()
+        )
+        + "</listOfRules>"
+    )
+
+
+def test_rate_of_component_with_later_rule():
+    model = loads(_sbml(_rules(p=_rate_of("q"), q="<cn> 3 </cn>")), name="model")
+    ds = Simulator(model).solve(save_at=np.linspace(0, 1, 3))
+    np.testing.assert_allclose(ds["p"], [1, 2.5, 4])
+
+
+@mark.parametrize("rules", [{"p": "p"}, {"p": "q", "q": "p"}])
+def test_circular_rate_of(rules):
+    body = _rules(**{k: _rate_of(v) for k, v in rules.items()})
+    with raises(ValueError, match="the rate of p depends on itself"):
+        loads(_sbml(body), name="model")
