@@ -1,13 +1,14 @@
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from functools import partial
 from typing import Literal
 
 from poincare import System
+from poincare.printing._line_breaks import PAGE_WIDTH, break_lines, estimate_width
 from poincare.printing.latex import (
     Latex,
     ToLatex,
+    align_blocks,
     default_sections,
-    equation_blocks,
     normalize_eq,
 )
 from poincare.printing.latex import model_report as _model_report
@@ -16,12 +17,12 @@ from poincare.printing.notebook_display import notebook_report as _notebook_repo
 from poincare.reactions import RateLaw, Reactant
 
 
-def reaction_to_latex(reaction: RateLaw, latex: ToLatex) -> tuple[Latex, Latex]:
-    """Left and right sides of a reaction. The right side includes the rate."""
-    lhs = " + ".join(reactant_to_latex(x, latex) for x in reaction.reactants)
-    rhs = " + ".join(reactant_to_latex(x, latex) for x in reaction.products)
-    rate_law = normalize_eq(reaction.rate_law, latex.transform, base=latex.system)
-    return lhs, f"{rhs},\\quad \\text{{rate:}}\\ {rate_law}"
+def reaction_to_latex(reaction: RateLaw, latex: ToLatex) -> tuple[Latex, Latex, Latex]:
+    """Reactants, products and rate of a reaction."""
+    reactants = " + ".join(reactant_to_latex(x, latex) for x in reaction.reactants)
+    products = " + ".join(reactant_to_latex(x, latex) for x in reaction.products)
+    rate = normalize_eq(reaction.rate_law, latex.transform, base=latex.system)
+    return reactants, products, f"\\text{{rate:}}\\ {rate}"
 
 
 def reactant_to_latex(reactant: Reactant, latex: ToLatex) -> Latex:
@@ -40,8 +41,39 @@ def latex_reactions(
     if latex is None:
         transform = transform if transform is not None else {}
         latex = ToLatex(model, transform=transform)
-    reactions = (reaction_to_latex(x, latex) for x in model._yield(RateLaw))
-    return equation_blocks(reactions, format=format, relation="\\rightarrow")
+    reactions = [reaction_to_latex(x, latex) for x in model._yield(RateLaw)]
+    # Half a line between reactions.
+    return align_blocks(reaction_lines(reactions), format=format, spacing="0.6em")
+
+
+def reaction_lines(
+    reactions: Sequence[tuple[Latex, Latex, Latex]],
+) -> list[list[Latex]]:
+    """Lines of each reaction, aligned at the arrows if each one fits in a line.
+
+    Otherwise, they all start at the beginning of the line,
+    and the rates that do not fit next to their reaction go in their own line.
+    """
+    aligned = [
+        (reactants, f"\\rightarrow {products},\\quad {rate}")
+        for reactants, products, rate in reactions
+    ]
+    width = sum(max(map(estimate_width, side), default=0) for side in zip(*aligned))
+    if width <= PAGE_WIDTH:
+        return [[f"{lhs} &{rhs}"] for lhs, rhs in aligned]
+
+    # Leave space for the indentation of the lines after the first.
+    width = PAGE_WIDTH - estimate_width("\\quad")
+    groups = []
+    for (reactants, products, rate), (lhs, rhs) in zip(reactions, aligned):
+        lines = [f"{lhs} {rhs}"]
+        if estimate_width(lines[0]) > width:
+            lines = [f"{reactants} \\rightarrow {products}", rate]
+        groups.append([])
+        for line in lines:
+            start, *end = break_lines(line, width)
+            groups[-1] += [f"&{start}", *(f"&\\quad {x}" for x in end)]
+    return groups
 
 
 def model_report(
