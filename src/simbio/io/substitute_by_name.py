@@ -3,6 +3,7 @@ from typing import Any
 from symbolite.core.value import Value, Name
 from symbolite.core.symbolite_object import get_symbolite_info
 from symbolite.core.call import Call
+from symbolite.core.function import Function
 
 @singledispatch
 def substitute_by_name(expr: Any, **mapper: Any) -> Any:
@@ -49,6 +50,10 @@ def value_substitute_by_name(expr: Call, **mapper: Any) -> Any:
     info = get_symbolite_info(expr)
 
     func = mapper.get(str(info.func), info.func)
+    if isinstance(func, Function):
+        # Rebuild from the stored arguments, which can differ from the call
+        # signature (piecewise stores its pairs flat).
+        func = func.from_call_args
     args = tuple(substitute_by_name(arg, **mapper) for arg in info.args)
     kwargs = {k: substitute_by_name(arg, **mapper) for k, arg in info.kwargs_items}
 

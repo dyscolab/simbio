@@ -13,6 +13,7 @@ import libsbml
 import pint
 from poincare.compile import depends_on_at_least_one_variable_or_time
 from symbolite import Real, substitute
+from symbolite.abstract import Boolean
 from symbolite.core.call import Call
 from symbolite.core.symbolite_object import get_symbolite_info
 from symbolite.core.value import Name, ValueInfo
@@ -21,6 +22,7 @@ from symbolite.ops.traversal import KEEP, transform
 from ... import (
     System,
     Constant,
+    Event,
     Independent,
     Parameter,
     RateLaw,
@@ -181,7 +183,11 @@ def _extra_check(func: Callable[[str], str]):
 
 def _model_ids(model: types.Model) -> set[str]:
     components = chain(
-        model.compartments, model.species, model.parameters, model.reactions
+        model.compartments,
+        model.species,
+        model.parameters,
+        model.reactions,
+        model.events,
     )
     return {x.id for x in components if x.id is not None}
 
@@ -249,8 +255,8 @@ class SBMLImporter:
             self.add_initial_assignment(x)
         for a in model.constraints:
             self.add_constaint(a)
-        for a in model.events:
-            self.add_event(a)
+        for i, a in enumerate(model.events):
+            self.add_event(a, i)
 
     def get(self, item, default=None):
         match item:
@@ -591,9 +597,48 @@ class SBMLImporter:
     def add_algebraic_rule(self, r: types.AlgebraicRule):
         raise NotImplementedError("algebraic rules are not yet supported")
 
-    @add.register
-    def add_event(self, r: types.Event):
-        raise NotImplementedError("Event")
+    def add_event(self, e: types.Event, index: int):
+        """Add an SBML event as a poincare Event.
+
+        Without a delay, an SBML event changes its targets when the trigger
+        becomes true, with values computed at that time. So persistence and
+        useValuesFromTriggerTime make no difference. Parameters keep the value
+        they are given (frozen), as in SBML.
+        """
+        name = e.id if e.id is not None else f"event__{index}"
+        if e.delay is not None:
+            raise NotImplementedError("event with a delay")
+        if e.prority is not None:
+            raise NotImplementedError("event with a priority")
+        if e.trigger is None or e.trigger.math is None:
+            raise NotImplementedError("event without a trigger")
+        if not e.trigger.initial_value:
+            # The event fires at t0 if the trigger is true there.
+            raise NotImplementedError("event trigger with initialValue=false")
+
+        trigger = self.resolve(e.trigger.math)
+        if not isinstance(trigger, Boolean):
+            raise NotImplementedError(
+                f"event trigger that is not a condition: {trigger}"
+            )
+
+        compartments = {c.id for c in self.model.compartments}
+        changes = {}
+        for a in e.assignments:
+            if a.variable in compartments:
+                raise NotImplementedError("event assignment to a compartment")
+            try:
+                target = getattr(self.simbio, a.variable)
+            except AttributeError:
+                raise NotImplementedError(
+                    f"event assignment to {a.variable}, which is not a species "
+                    "or a parameter"
+                ) from None
+            if a.math is None:
+                continue
+            changes[target] = self.resolve(a.math)
+
+        self.simbio.add(name, Event(trigger, changes, frozen=True))
 
     @add.register
     def add_constaint(self, r: types.Constraint):

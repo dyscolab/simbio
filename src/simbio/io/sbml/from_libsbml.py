@@ -158,6 +158,7 @@ class Converter:
         # x.isSetMath()
         return types.EventAssignment(
             **asdict(self.Base(x)),
+            variable=types.ID(x.getVariable()),
             math=self.convert(x.getMath()),
         )
 

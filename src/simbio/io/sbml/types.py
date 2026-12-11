@@ -194,6 +194,7 @@ class Delay(Base):
 
 @dataclass(kw_only=True)
 class EventAssignment(Base):
+    variable: ID
     math: Math
 
 

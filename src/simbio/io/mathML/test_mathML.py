@@ -3,7 +3,7 @@ from fractions import Fraction
 import libsbml
 from pytest import mark, raises
 from symbolite import translate
-from symbolite.abstract import real
+from symbolite.abstract import boolean, real
 from symbolite.impl import libstd
 
 from . import mathMLImporter, to_mathML
@@ -34,7 +34,12 @@ x, y = map(Symbol, ["x", "y"])
         rate_of(x),
         x < 1,
         x < y,
-        ~x,
+        real.piecewise((x, x < 1), y),
+        real.piecewise((x, x < 1), (2 * x, x < y), y),
+        (x < 1) & (y > 2),
+        (x < 1) | (y > 2),
+        (x < 1) ^ (y > 2),
+        boolean.not_(x < 1),
     ],
 )
 def test_mathML_roundtrip(expr: Symbol):
@@ -53,11 +58,41 @@ def test_mathML_roundtrip(expr: Symbol):
         ("quotient(-9, 2)", -4),
         ("rem(9, 2)", 1),
         ("rem(-9, 2)", -1),
+        ("piecewise(1, 2 < 1, 3)", 3),
+        ("piecewise(1, 0 < 1, 3)", 1),
+        ("piecewise(1, 2 < 1, 3, 1 < 2, 4)", 3),
+        # Chained relations hold pairwise.
+        ("lt(1, 2, 3)", True),
+        ("lt(1, 3, 2)", False),
+        ("eq(2, 2, 2)", True),
+        # Numbers as conditions are true when nonzero.
+        ("piecewise(1, 0, 2)", 2),
+        ("piecewise(1, 5, 2)", 1),
+        ("and(1, 2 > 1)", True),
+        ("and(2, 1 > 0)", True),
+        ("or(0, 0.5)", True),
+        ("xor(2, 3)", False),
+        ("not(0)", True),
+        ("not(2)", False),
+        # Conditions as numbers are 1 or 0.
+        ("(2 > 1) + 1", 2),
+        # A piecewise with condition values is a condition.
+        ("piecewise(1 < 2, 2 < 1, 2 < 1)", False),
+        ("piecewise(1 < 2, 1 < 2, 2 < 1)", True),
     ],
 )
 def test_mathML_values(formula, expected):
     value = mathMLImporter().convert(libsbml.parseL3Formula(formula))
     assert translate(value, libstd) == expected
+
+
+def test_logical_operators_on_numbers():
+    # A number is a condition that is true when it is not zero.
+    def convert(formula):
+        return mathMLImporter().convert(libsbml.parseL3Formula(formula))
+
+    assert convert("not(x)") == boolean.not_(real.ne(x, 0))
+    assert convert("and(x, y > 1)") == real.ne(x, 0) & (y > 1)
 
 
 @mark.parametrize(

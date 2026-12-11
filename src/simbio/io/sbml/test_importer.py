@@ -3,6 +3,7 @@ import warnings
 
 import libsbml
 import numpy as np
+from poincare.solvers import LSODA
 from pytest import mark, param, raises, warns
 
 from ... import Parameter, Simulator, Variable
@@ -442,3 +443,140 @@ def test_circular_rate_of(rules):
     body = _rules(**{k: _rate_of(v) for k, v in rules.items()})
     with raises(ValueError, match="the rate of p depends on itself"):
         loads(_sbml(body), name="model")
+
+
+def test_circular_assignment_rules():
+    # SBML forbids this; poincare reports the cycle instead of recursing forever.
+    time = (
+        '<csymbol encoding="text" '
+        'definitionURL="http://www.sbml.org/sbml/symbols/time"> t </csymbol>'
+    )
+    body = (
+        '<listOfParameters><parameter id="p" constant="false"/>'
+        '<parameter id="q" constant="false"/></listOfParameters><listOfRules>'
+        f'<assignmentRule variable="p">{_math(f"<apply><plus/><ci> q </ci>{time}</apply>")}'
+        "</assignmentRule>"
+        f'<assignmentRule variable="q">{_math("<ci> p </ci>")}</assignmentRule>'
+        "</listOfRules>"
+    )
+    system = loads(_sbml(body), name="model")
+    with raises(ValueError, match="circular definition: (p -> q -> p|q -> p -> q)"):
+        Simulator(system)
+
+
+def _event(trigger: str, assignments: dict[str, str], *, attributes: str = "") -> str:
+    listed = "".join(
+        f'<eventAssignment variable="{k}">{_math(v)}</eventAssignment>'
+        for k, v in assignments.items()
+    )
+    return f"""
+      <event id="refill" useValuesFromTriggerTime="true" {attributes}>
+        <trigger initialValue="true" persistent="true">{_math(trigger)}</trigger>
+        <listOfEventAssignments>{listed}</listOfEventAssignments>
+      </event>"""
+
+
+_REFILL = """
+    <listOfSpecies>
+      <species id="S" compartment="c" initialAmount="10" hasOnlySubstanceUnits="true"
+        boundaryCondition="false" constant="false"/>
+    </listOfSpecies>
+    <listOfParameters>
+      <parameter id="k" value="1" constant="false"/>
+    </listOfParameters>
+    <listOfReactions>
+      <reaction id="decay" reversible="false">
+        <listOfReactants>
+          <speciesReference species="S" stoichiometry="1" constant="true"/>
+        </listOfReactants>
+        <kineticLaw>{math}</kineticLaw>
+      </reaction>
+    </listOfReactions>
+    <listOfEvents>{events}</listOfEvents>
+""".replace("{math}", _math("<apply><times/><ci>k</ci><ci>S</ci></apply>"))
+
+
+def test_event_resets_species_and_parameter():
+    # S = 10 exp(-t) reaches 5 at ln 2. Then S = 10 and k = 2.
+    event = _event(
+        "<apply><lt/><ci>S</ci><cn>5</cn></apply>",
+        {"S": "<cn>10</cn>", "k": "<apply><times/><cn>2</cn><ci>k</ci></apply>"},
+    )
+    system = loads(_sbml(_REFILL.replace("{events}", event)), name="model")
+    t = np.log(2) + np.array([0.0, 0.1, 0.2])
+    result = (
+        Simulator(system)
+        .with_solver(LSODA(rtol=1e-10, atol=1e-12))
+        .with_transform({"S": system.S, "k": system.k})
+        .solve(t_span=(0, t[-1]), save_at=np.concatenate([[0], t[1:]]))
+    )
+    after = result.sel(time=t[1:])
+    np.testing.assert_allclose(
+        after["S"], 10 * np.exp(-2 * (t[1:] - np.log(2))), rtol=1e-6
+    )
+    np.testing.assert_allclose(after["k"], 2)
+
+
+def test_event_with_combined_trigger():
+    # S < 5 and time > 1: S passes 5 at ln 2 < 1, so the event fires at t = 1.
+    trigger = """<apply><and/>
+        <apply><lt/><ci>S</ci><cn>5</cn></apply>
+        <apply><gt/><csymbol encoding="text"
+          definitionURL="http://www.sbml.org/sbml/symbols/time">t</csymbol><cn>1</cn></apply>
+      </apply>"""
+    event = _event(trigger, {"S": "<cn>10</cn>"})
+    system = loads(_sbml(_REFILL.replace("{events}", event)), name="model")
+    result = (
+        Simulator(system)
+        .with_solver(LSODA(rtol=1e-10, atol=1e-12, max_step=0.05))
+        .solve(save_at=np.array([0, 1.5]))
+    )
+    np.testing.assert_allclose(result["S"].sel(time=1.5), 10 * np.exp(-0.5), rtol=1e-6)
+
+
+@mark.parametrize(
+    "attributes,trigger_attributes,match",
+    [
+        ("", 'initialValue="false"', "initialValue"),
+        ("", "", "delay"),
+        ("", "", "priority"),
+    ],
+)
+def test_unsupported_events(attributes, trigger_attributes, match):
+    event = _event("<apply><lt/><ci>S</ci><cn>5</cn></apply>", {"S": "<cn>10</cn>"})
+    if match == "initialValue":
+        event = event.replace('initialValue="true"', trigger_attributes)
+    elif match == "delay":
+        event = event.replace(
+            "<trigger", f"<delay>{_math('<cn>1</cn>')}</delay><trigger"
+        )
+    else:
+        event = event.replace(
+            "<trigger", f"<priority>{_math('<cn>1</cn>')}</priority><trigger"
+        )
+    with raises(NotImplementedError, match=match):
+        loads(_sbml(_REFILL.replace("{events}", event)), name="model")
+
+
+def test_piecewise_rate_rule():
+    # dx/dt = 1 until t = 1, then 0, so x(2) = 1.
+    time = """<csymbol encoding="text"
+        definitionURL="http://www.sbml.org/sbml/symbols/time">t</csymbol>"""
+    rate = f"""<piecewise>
+        <piece><cn>1</cn><apply><lt/>{time}<cn>1</cn></apply></piece>
+        <otherwise><cn>0</cn></otherwise>
+      </piecewise>"""
+    body = f"""
+    <listOfParameters>
+      <parameter id="x" value="0" constant="false"/>
+    </listOfParameters>
+    <listOfRules>
+      <rateRule variable="x">{_math(rate)}</rateRule>
+    </listOfRules>"""
+    system = loads(_sbml(body), name="model")
+    result = (
+        Simulator(system)
+        .with_solver(LSODA(rtol=1e-10, atol=1e-12))
+        .solve(save_at=np.array([0, 0.5, 2]))
+    )
+    np.testing.assert_allclose(result["x"], [0, 0.5, 1], atol=1e-8)

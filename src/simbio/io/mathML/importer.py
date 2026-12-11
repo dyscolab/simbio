@@ -1,10 +1,12 @@
 import functools
+import itertools
+import operator
 from collections import ChainMap
 from fractions import Fraction
 
 import libsbml
 from libsbml import ASTNode
-from symbolite.abstract import real
+from symbolite.abstract import Boolean, real
 from symbolite.core.symbolite_object import get_symbolite_info
 from symbolite.core.value import Value
 
@@ -76,6 +78,93 @@ def quotient(dividend, divisor):
     return real.trunc(real.truediv(dividend, divisor))
 
 
+def _is_condition(x) -> bool:
+    return isinstance(x, Boolean | bool)
+
+
+def as_condition(x):
+    """A condition from MathML, where a number is true if it is not zero."""
+    if _is_condition(x):
+        return x
+    if isinstance(x, int | float | Fraction):
+        return x != 0
+    return real.ne(x, 0)
+
+
+def as_number(x):
+    """A number from MathML, where true is 1 and false is 0."""
+    if isinstance(x, bool):
+        return int(x)
+    if isinstance(x, Boolean):
+        return real.piecewise((1, x), 0)
+    return x
+
+
+def piecewise(*args):
+    """MathML piecewise: value, condition pairs, then an optional otherwise value.
+
+    If every value is a condition, the result is a condition too, written with
+    and, or and not.
+    """
+    pieces = list(zip(args[0::2], map(as_condition, args[1::2])))
+    otherwise = args[-1] if len(args) % 2 == 1 else None
+    values = [v for v, _ in pieces] + ([] if otherwise is None else [otherwise])
+    if all(_is_condition(v) for v in values):
+        # Undefined when no condition holds: take false.
+        result = False if otherwise is None else otherwise
+        for value, condition in reversed(pieces):
+            result = _or(_and(condition, value), _and(logical_not(condition), result))
+        return result
+    if otherwise is None:
+        # Undefined when no condition holds.
+        otherwise = real.nan
+    return real.piecewise(*((as_number(v), c) for v, c in pieces), as_number(otherwise))
+
+
+def _and(a, b):
+    """a and b, without literal true or false operands."""
+    for x, y in ((a, b), (b, a)):
+        if x is True:
+            return y
+        if x is False:
+            return False
+    return a & b
+
+
+def _or(a, b):
+    """a or b, without literal true or false operands."""
+    for x, y in ((a, b), (b, a)):
+        if x is False:
+            return y
+        if x is True:
+            return True
+    return a | b
+
+
+def chained(compare):
+    """A MathML relation with several arguments holds between each pair in turn."""
+
+    def impl(*args):
+        pairs = [compare(a, b) for a, b in itertools.pairwise(args)]
+        return functools.reduce(operator.and_, pairs)
+
+    return impl
+
+
+def logical(boolean_op):
+    """A logical operator, where a number is true if it is not zero."""
+
+    def impl(*args):
+        return functools.reduce(boolean_op, map(as_condition, args))
+
+    return impl
+
+
+def logical_not(arg):
+    arg = as_condition(arg)
+    return (not arg) if isinstance(arg, bool) else ~arg
+
+
 def reduced(func):
     def impl(*args):
         return functools.reduce(func, args)
@@ -128,7 +217,7 @@ mapper = {
     libsbml.AST_FUNCTION_FLOOR: real.floor,
     libsbml.AST_FUNCTION_LN: real.log,
     libsbml.AST_FUNCTION_LOG: log,
-    libsbml.AST_FUNCTION_PIECEWISE: "AST_FUNCTION_PIECEWISE",
+    libsbml.AST_FUNCTION_PIECEWISE: piecewise,
     libsbml.AST_FUNCTION_POWER: power(real.pow),
     libsbml.AST_FUNCTION_ROOT: root,
     libsbml.AST_FUNCTION_SEC: "AST_FUNCTION_SEC",
@@ -137,16 +226,16 @@ mapper = {
     libsbml.AST_FUNCTION_SINH: real.sinh,
     libsbml.AST_FUNCTION_TAN: real.tan,
     libsbml.AST_FUNCTION_TANH: real.tanh,
-    libsbml.AST_LOGICAL_AND: reduced(real.and_),
-    libsbml.AST_LOGICAL_NOT: real.invert,
-    libsbml.AST_LOGICAL_OR: reduced(real.or_),
-    libsbml.AST_LOGICAL_XOR: real.xor,
-    libsbml.AST_RELATIONAL_EQ: reduced(real.eq),
-    libsbml.AST_RELATIONAL_GEQ: real.ge,
-    libsbml.AST_RELATIONAL_GT: real.gt,
-    libsbml.AST_RELATIONAL_LEQ: real.le,
-    libsbml.AST_RELATIONAL_LT: real.lt,
-    libsbml.AST_RELATIONAL_NEQ: reduced(real.ne),
+    libsbml.AST_LOGICAL_AND: logical(operator.and_),
+    libsbml.AST_LOGICAL_NOT: logical_not,
+    libsbml.AST_LOGICAL_OR: logical(operator.or_),
+    libsbml.AST_LOGICAL_XOR: logical(operator.xor),
+    libsbml.AST_RELATIONAL_EQ: chained(real.eq),
+    libsbml.AST_RELATIONAL_GEQ: chained(real.ge),
+    libsbml.AST_RELATIONAL_GT: chained(real.gt),
+    libsbml.AST_RELATIONAL_LEQ: chained(real.le),
+    libsbml.AST_RELATIONAL_LT: chained(real.lt),
+    libsbml.AST_RELATIONAL_NEQ: real.ne,
     libsbml.AST_END_OF_CORE: "AST_END_OF_CORE",
     libsbml.AST_FUNCTION_MAX: real.max,
     libsbml.AST_FUNCTION_MIN: real.min,

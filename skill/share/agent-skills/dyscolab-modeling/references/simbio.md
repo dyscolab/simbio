@@ -196,6 +196,13 @@ Model.k1, Model.X                                    # components named after SB
   `X__initial` with `with_values` to update both. Setting `X` leaves the parameter unchanged.
 - Imported species are plain `Variable`s (not `Species` in `Compartment`s), so volume
   conversions are handled the way the SBML specifies them.
+- In newer simbio (not on PyPI yet): SBML events become poincare `Event`s
+  (`Model.<event id>`, or `Model.event__<n>` without an id), and `piecewise` becomes
+  `real.piecewise`. Events with a delay or a priority, triggers with
+  `initialValue="false"`, and assignments to compartments raise `NotImplementedError`.
+  A trigger true only in a short window can be missed between solver steps: pass
+  `max_step` to the solver. Older simbio raises `NotImplementedError` for any event, and
+  for `piecewise`.
 - SBML packages (`comp`, `fbc`, `groups`, `multi`, `qual`, ...) and a global
   conversion factor raise `NotImplementedError`. `layout`/`render` are ignored, and
   so are, with a warning, packages unknown to libSBML marked `required="false"`. Pass

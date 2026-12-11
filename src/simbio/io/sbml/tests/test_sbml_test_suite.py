@@ -29,6 +29,10 @@ ATOL_FACTOR: dict[str, float] = pd.read_csv(
 ).squeeze()
 
 
+# Solver tolerances relative to the tolerances of the comparison.
+SOLVER_TOLERANCE = 1e-2
+
+
 class Settings(BaseModel):
     start: float | None
     duration: float | None
@@ -127,7 +131,14 @@ def test_running(model_id):
         df = (
             Simulator(model)
             .with_transform([getattr(model, name) for name in settings.variables])
-            .with_solver(LSODA(atol=settings.absolute, rtol=settings.relative,))
+            # The settings give the tolerances of the comparison. The solver needs
+            # tighter ones: its error is global, and grows after each event restart.
+            .with_solver(
+                LSODA(
+                    atol=settings.absolute * SOLVER_TOLERANCE,
+                    rtol=settings.relative * SOLVER_TOLERANCE,
+                )
+            )
             .solve(save_at=save_at)
             .to_dataframe()
             .reset_index()
@@ -145,6 +156,8 @@ def test_running(model_id):
             raise
 
 
+    # Events add rows before and after each change: compare at the requested times.
+    df = df[df["time"].isin(save_at)].reset_index(drop=True)
     df_expected = loader.read_results()
     assert_frame_equal(
         df[settings.variables],

@@ -1,5 +1,6 @@
 from poincare import (
     Constant,
+    Event,
     Independent,
     Parameter,
     Simulator,
@@ -31,6 +32,7 @@ from .latex import model_report, notebook_report
 
 __all__ = [
     "Constant",
+    "Event",
     "Independent",
     "assign",
 ]

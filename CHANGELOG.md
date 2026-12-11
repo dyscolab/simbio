@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- SBML events are imported as poincare `Event`s. Their assignments use the values at the time of the trigger. Events with a delay or a priority, triggers with `initialValue="false"`, and assignments to compartments raise `NotImplementedError`. `Event` is re-exported from `simbio`.
+- SBML and MathML `piecewise` are imported as `real.piecewise`, and exported back. Logical operators (`and`, `or`, `xor`, `not`) give conditions, and relations with more than two arguments (`lt(a, b, c)`) hold pairwise. As in SBML, a number used as a condition is true when it is not zero, and a condition used as a number is 1 or 0.
+- fix: MathML `not`, `and`, `or` and `xor` on numbers were imported as bitwise operators.
+- The SBML test-suite harness solves with tolerances 100 times stricter than those it compares with, and compares only at the requested times.
 - Reports write the rates of long reactions in their own line, leave space between reactions, break lines that do not fit in the page, split long lists of reactions, and escape underscores in names.
 - SBML initial assignments can depend on variables, time, reactions and components defined by rules. If a parameter is computed from the initial value of a variable `x`, that value becomes the parameter `x__initial`: change it instead of `x` to update both.
 - SBML import no longer rejects models that declare annotation or notes namespaces (RDF, XHTML, CellDesigner, ...). Only SBML packages other than `layout` and `render` raise. Packages unknown to libSBML are ignored with a warning if the model marks them as not required. `ignore_namespaces` takes package names.

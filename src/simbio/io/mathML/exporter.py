@@ -3,7 +3,7 @@ from functools import singledispatch as dispatch
 
 import libsbml
 from symbolite import Real
-from symbolite.abstract import real
+from symbolite.abstract import boolean, real
 from symbolite.core.function import BinaryOperator
 from symbolite.core.value import Value, Name
 from symbolite.core.call import Call
@@ -57,7 +57,7 @@ mapper = {
     real.floor: libsbml.AST_FUNCTION_FLOOR,
     real.log: libsbml.AST_FUNCTION_LN,
     real.log10: libsbml.AST_FUNCTION_LOG,
-    "AST_FUNCTION_PIECEWISE": libsbml.AST_FUNCTION_PIECEWISE,
+    real.piecewise: libsbml.AST_FUNCTION_PIECEWISE,
     real.pow: libsbml.AST_FUNCTION_POWER,
     real.sqrt: libsbml.AST_FUNCTION_ROOT,
     "AST_FUNCTION_SEC": libsbml.AST_FUNCTION_SEC,
@@ -70,6 +70,10 @@ mapper = {
     real.invert: libsbml.AST_LOGICAL_NOT,
     real.or_: libsbml.AST_LOGICAL_OR,
     real.xor: libsbml.AST_LOGICAL_XOR,
+    boolean.and_: libsbml.AST_LOGICAL_AND,
+    boolean.not_: libsbml.AST_LOGICAL_NOT,
+    boolean.or_: libsbml.AST_LOGICAL_OR,
+    boolean.xor: libsbml.AST_LOGICAL_XOR,
     real.eq: libsbml.AST_RELATIONAL_EQ,
     real.ge: libsbml.AST_RELATIONAL_GEQ,
     real.gt: libsbml.AST_RELATIONAL_GT,
@@ -178,6 +182,13 @@ def to_mathML(x):
         return mapper[x]
     except KeyError:
         raise NotImplementedError(f"got type {type(x)}")
+
+
+@to_mathML.register
+def bool_to_mathML(x: bool):
+    return libsbml.ASTNode(
+        libsbml.AST_CONSTANT_TRUE if x else libsbml.AST_CONSTANT_FALSE
+    )
 
 
 @to_mathML.register
