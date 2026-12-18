@@ -194,6 +194,13 @@ Model.k1, Model.X                                    # components named after SB
 - In newer simbio (not on PyPI yet): if an SBML initial assignment computes a parameter from
   the initial value of `X`, that value becomes the parameter `Model.X__initial`. Set
   `X__initial` with `with_values` to update both. Setting `X` leaves the parameter unchanged.
+- In newer simbio (not on PyPI yet): reactions whose kinetic law follows mass action are
+  imported as `MassAction`, and the others as `RateLaw`. A reversible mass action reaction
+  `R` becomes `Model.R` (forward only) and `Model.R__reverse`. `load`, `loads` and
+  `biomodels.load` take `split_reversible=False`, to keep one `RateLaw` with the net rate,
+  and `constant_species_as_parameters=True`, to import the species that nothing changes as
+  `Parameter`s, so that more reactions can be `MassAction`. Older simbio always gives
+  `RateLaw`.
 - Imported species are plain `Variable`s (not `Species` in `Compartment`s), so volume
   conversions are handled the way the SBML specifies them.
 - In newer simbio (not on PyPI yet): SBML events become poincare `Event`s

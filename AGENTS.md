@@ -66,7 +66,10 @@ widening SBML/MathML support.
 - **SBML import** builds a class dynamically (`DynamicSystem` uses
   `System.__prepare__` and `type(name, (System,), namespace)`). It currently
   maps SBML species to plain poincare `Variable`s, not simbio `Species`
-  (`from ... import Variable as Species  # TODO`). Unsupported SBML
+  (`from ... import Variable as Species  # TODO`). Its last step replaces the
+  reactions that follow mass action by `MassAction` (`io/sbml/mass_action.py`):
+  it must run after rules are added, because they define which parameters
+  depend on variables. Unsupported SBML
   packages (`comp`, `fbc`, `groups`, `multi`, `qual`) raise
   `NotImplementedError`.
 

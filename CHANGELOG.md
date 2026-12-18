@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- SBML reactions whose kinetic law follows mass action are imported as `MassAction` instead of `RateLaw`. A reversible one becomes two reactions, `R` (forward) and `R__reverse`; `split_reversible=False` keeps a single `RateLaw` with the net rate. In stochastic simulations, reactions with more than one molecule of a species now use mass action propensities (`k*n*(n-1)` instead of `k*n**2`).
+- `constant_species_as_parameters=True` imports the SBML species that nothing in the model changes as `Parameter`s, which lets more reactions be `MassAction`. Both options are in `sbml.load`, `sbml.loads` and `biomodels.load`.
 - SBML events are imported as poincare `Event`s. Their assignments use the values at the time of the trigger. Events with a delay or a priority, triggers with `initialValue="false"`, and assignments to compartments raise `NotImplementedError`. `Event` is re-exported from `simbio`.
 - SBML and MathML `piecewise` are imported as `real.piecewise`, and exported back. Logical operators (`and`, `or`, `xor`, `not`) give conditions, and relations with more than two arguments (`lt(a, b, c)`) hold pairwise. As in SBML, a number used as a condition is true when it is not zero, and a condition used as a number is 1 or 0.
 - fix: MathML `not`, `and`, `or` and `xor` on numbers were imported as bitwise operators.

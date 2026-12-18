@@ -32,6 +32,7 @@ from ... import (
 from ... import Variable as Species # TODO: handle propperly
 from ..mathML.symbol import MathMLSpecialSymbol, MathMLSymbol, rate_of
 from . import from_libsbml, types
+from .mass_action import to_mass_action
 from ..substitute_by_name import substitute_by_name
 
 T = TypeVar("T")
@@ -96,6 +97,11 @@ class DynamicSystem:
         if init:
             self._annotations[new_name] = type(value)
 
+    def pop(self, name: str):
+        new_name = self.name_mapping.pop(name)
+        self._annotations.pop(new_name, None)
+        return self.namespace.pop(new_name)
+
     def __getattr__(self, name):
         try:
             new_name = self.name_mapping[name]
@@ -109,10 +115,19 @@ def load(
     *,
     name: str | None = None,
     identity_mapper: Callable[[str], str] = lambda x: x,
+    split_reversible: bool = True,
+    constant_species_as_parameters: bool = False,
 ):
+    """Import an SBML file as a System. See `loads` for the options."""
     with open(file) as f:
         text = f.read()
-    return loads(text, name=name, identity_mapper=identity_mapper)
+    return loads(
+        text,
+        name=name,
+        identity_mapper=identity_mapper,
+        split_reversible=split_reversible,
+        constant_species_as_parameters=constant_species_as_parameters,
+    )
 
 
 def loads(
@@ -121,7 +136,22 @@ def loads(
     name: str | None = None,
     identity_mapper: Callable[[str], str] = lambda x: x,
     ignore_namespaces: Sequence[str] = [],
+    split_reversible: bool = True,
+    constant_species_as_parameters: bool = False,
 ):
+    """Import an SBML model as a System.
+
+    Reactions whose kinetic law follows mass action are imported as `MassAction`,
+    and the others as `RateLaw`.
+
+    With `split_reversible`, a reversible mass action reaction `R` becomes two:
+    `R` is the forward reaction and `R__reverse` the reverse one. Otherwise, it is a
+    single `RateLaw` with the net rate.
+
+    With `constant_species_as_parameters`, species that nothing in the model changes
+    (constant or boundary species without a rule or an event) are imported as
+    `Parameter`s, so they can be part of the rate of a `MassAction`.
+    """
     document: libsbml.SBMLDocument = libsbml.readSBMLFromString(sbml)
     errors = [
         document.getError(i)
@@ -154,7 +184,13 @@ def loads(
 
     model: libsbml.Model = document.getModel()
     converted_model: types.Model = from_libsbml.Converter().convert(model)
-    return convert(converted_model, name=name, identity_mapper=identity_mapper)
+    return convert(
+        converted_model,
+        name=name,
+        identity_mapper=identity_mapper,
+        split_reversible=split_reversible,
+        constant_species_as_parameters=constant_species_as_parameters,
+    )
 
 
 def convert(
@@ -162,12 +198,20 @@ def convert(
     *,
     name: str | None = None,
     identity_mapper: Callable[[str], str] = lambda x: x,
+    split_reversible: bool = True,
+    constant_species_as_parameters: bool = False,
 ) -> type[System]:
     if name is None:
         name = model.name
         if name is None:
             raise ValueError("must provide a name for the model")
-    return SBMLImporter(model, identity_mapper=identity_mapper).simbio.build(name=name)
+    importer = SBMLImporter(
+        model,
+        identity_mapper=identity_mapper,
+        split_reversible=split_reversible,
+        constant_species_as_parameters=constant_species_as_parameters,
+    )
+    return importer.simbio.build(name=name)
 
 
 def _extra_check(func: Callable[[str], str]):
@@ -199,11 +243,15 @@ class SBMLImporter:
         *,
         identity_mapper: Callable[[str], str] = lambda x: x,
         units: bool = False,
+        split_reversible: bool = True,
+        constant_species_as_parameters: bool = False,
     ):
         if model.conversion_factor is not None:
             raise NotImplementedError("global conversion factor")
 
         self.model = model
+        self.split_reversible = split_reversible
+        self.constant_species_as_parameters = constant_species_as_parameters
         self.simbio = DynamicSystem(
             name_mapper=_extra_check(identity_mapper),
             reserved=_model_ids(model),
@@ -257,6 +305,9 @@ class SBMLImporter:
             self.add_constaint(a)
         for i, a in enumerate(model.events):
             self.add_event(a, i)
+        # Last, as rules define which parameters change with variables or time,
+        # and a reaction id in SBML math stands for the net rate.
+        self.recognize_mass_action()
 
     def get(self, item, default=None):
         match item:
@@ -397,11 +448,23 @@ class SBMLImporter:
                     f"both amount an concentration specified for Species {s.id}"
                 )
 
-        if s.id in self.assignment_rules:
+        if s.id in self.assignment_rules or (
+            self.constant_species_as_parameters and self.is_unchanged(s)
+        ):
             value = Parameter(default=default)
         else:
             value = initial(default=default)
         self.simbio.add(s.id, value)
+
+    def is_unchanged(self, s: types.Species) -> bool:
+        """Whether reactions, rules and events leave a species constant."""
+        return (
+            (s.boundary_condition or s.constant)
+            and s.id not in self.rate_rules
+            and not any(
+                a.variable == s.id for e in self.model.events for a in e.assignments
+            )
+        )
 
     def get_symbol(self, name: str, expected_type: type[T] = object) -> T:
         value = getattr(self.simbio, name)
@@ -462,51 +525,20 @@ class SBMLImporter:
             r.id,
             RateLaw(reactants=reactants, products=products, rate_law=formula),
         )
-        return
 
-        # Reversible equations
-        # if not r.reversible:
-        #     self.simbio.add(
-        #         r.id,
-        #         RateLaw(reactants=reactants, products=products, rate_law=formula),
-        #     )
-        #     return
-
-        # match formula:
-        #     case Symbol(
-        #         expression=symbol.Expression(func=symbol.sub, args=(forward, reverse))
-        #     ):
-        #         pass
-        #     case Symbol(
-        #         expression=symbol.Expression(
-        #             func=symbol.mul,
-        #             args=(
-        #                 compartment,
-        #                 Symbol(
-        #                     expression=symbol.Expression(
-        #                         func=symbol.sub, args=(forward, reverse)
-        #                     )
-        #                 ),
-        #             )
-        #             | (
-        #                 Symbol(
-        #                     expression=symbol.Expression(
-        #                         func=symbol.sub, args=(forward, reverse)
-        #                     )
-        #                 ),
-        #                 compartment,
-        #             ),
-        #         )
-        #     ):
-        #         forward = compartment * forward
-        #         reverse = compartment * reverse
-        #     case _:
-        #         # Cannot split formula into forward and reverse
-        #         self.simbio.add(
-        #             r.id,
-        #             RateLaw(reactants=reactants, products=products, rate_law=formula),
-        #         )
-        #         return
+    def recognize_mass_action(self):
+        """Replace the reactions that follow mass action, keeping their order."""
+        for r in self.model.reactions:
+            reaction = self.simbio.pop(r.id)
+            mass_action = to_mass_action(
+                reaction, split_reversible=self.split_reversible
+            )
+            if mass_action is None:
+                self.simbio.add(r.id, reaction)
+                continue
+            self.simbio.add(r.id, mass_action[0])
+            for reverse in mass_action[1:]:
+                self.simbio.add(f"{r.id}__reverse", reverse)
 
     @add.register
     def add_initial_assignment(self, a: types.InitialAssignment):

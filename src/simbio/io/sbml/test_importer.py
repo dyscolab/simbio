@@ -6,7 +6,16 @@ import numpy as np
 from poincare.solvers import LSODA
 from pytest import mark, param, raises, warns
 
-from ... import Parameter, Simulator, Variable
+from ... import (
+    MassAction,
+    Parameter,
+    RateLaw,
+    Simulator,
+    System,
+    Variable,
+    assign,
+    initial,
+)
 from . import types
 from .importer import convert, loads, nan_to_none
 
@@ -580,3 +589,214 @@ def test_piecewise_rate_rule():
         .solve(save_at=np.array([0, 0.5, 2]))
     )
     np.testing.assert_allclose(result["x"], [0, 0.5, 1], atol=1e-8)
+
+
+# A + 2 B <-> C, with a catalyst E and a constant species X.
+_NETWORK = """
+    <listOfSpecies>{species}</listOfSpecies>
+    <listOfParameters>
+      <parameter id="k1" value="0.5" constant="true"/>
+      <parameter id="k2" value="0.25" constant="true"/>
+      <parameter id="n" value="2" constant="true"/>
+      <parameter id="total" constant="false"/>
+    </listOfParameters>
+    <listOfRules>
+      <assignmentRule variable="total">{total}</assignmentRule>
+    </listOfRules>
+    <listOfReactions>
+      <reaction id="R" reversible="true">
+        <listOfReactants>
+          <speciesReference species="A" stoichiometry="1" constant="true"/>
+          <speciesReference species="B" stoichiometry="2" constant="true"/>
+        </listOfReactants>
+        <listOfProducts>
+          <speciesReference species="C" stoichiometry="1" constant="true"/>
+        </listOfProducts>
+        {modifiers}
+        <kineticLaw>{law}</kineticLaw>
+      </reaction>
+    </listOfReactions>
+"""
+_SPECIES = {"A": 1.5, "B": 0.75, "C": 2, "E": 3, "X": 1.25}
+
+
+def _network(law: str, *, modifiers: str = "", **kwargs) -> type[System]:
+    species = "".join(
+        f'<species id="{k}" compartment="c" initialAmount="{v}" '
+        f'hasOnlySubstanceUnits="true" boundaryCondition="{str(k == "X").lower()}" '
+        f'constant="{str(k == "X").lower()}"/>'
+        for k, v in _SPECIES.items()
+    )
+    references = "".join(
+        f'<modifierSpeciesReference species="{m}"/>' for m in modifiers
+    )
+    body = _NETWORK.format(
+        species=species,
+        total=_math("<apply><plus/><ci> A </ci><ci> C </ci></apply>"),
+        modifiers=f"<listOfModifiers>{references}</listOfModifiers>"
+        if modifiers
+        else "",
+        law=_infix(law),
+    )
+    return loads(_sbml(body), name="model", **kwargs)
+
+
+def _infix(formula: str) -> str:
+    ast = libsbml.parseL3Formula(formula)
+    assert ast is not None, libsbml.getLastParseL3Error()
+    return libsbml.writeMathMLToString(ast).split("?>", 1)[1]
+
+
+def _derivatives(system) -> dict[str, float]:
+    simulator = Simulator(system)
+    problem = simulator.create_problem()
+    dy = problem.rhs(0.0, problem.y, problem.p, np.empty_like(problem.y))
+    return dict(zip(map(str, simulator.compiled.variables), dy))
+
+
+def _expected(rate: float) -> dict[str, float]:
+    return {"A": -rate, "B": -2 * rate, "C": rate}
+
+
+def _assert_derivatives(system, rate: float):
+    actual = _derivatives(system)
+    for name, value in _expected(rate).items():
+        np.testing.assert_allclose(actual[name], value)
+
+
+@mark.parametrize(
+    "law, rate",
+    [
+        ("k1 * A * B^2", 0.5),
+        ("A * B * k1 * B", 0.5),
+        ("c * (A * B^2) / k2", 4),
+        ("(k1 + k2) * A * B^2", 0.75),
+        ("k1 * A * B^2 - k2 * B^2 * A", 0.25),
+        ("exp(-k1) * A * B^2", math.exp(-0.5)),
+        ("k1^n * A * B^2", 0.25),
+        ("-(-k1 * A) * B^2", 0.5),
+    ],
+)
+def test_mass_action(law, rate):
+    system = _network(law)
+    assert isinstance(system.R, MassAction)
+    assert not hasattr(system, "R__reverse")
+    assert [r.stoichiometry for r in system.R.reactants] == [1, 2]
+    # x**2.0 has worse derivatives than x**2
+    assert all(isinstance(r.stoichiometry, int) for r in system.R.reactants)
+    _assert_derivatives(system, rate * 1.5 * 0.75**2)
+
+
+@mark.parametrize(
+    "law",
+    [
+        "k1 * A * B^2 - k2 * C",
+        "c * (k1 * A * B^2 - k2 * C)",
+        "-k2 * C + k1 * A * B^2",
+        "k1 * (A * B^2 - C * k2 / k1)",
+    ],
+)
+def test_reversible_mass_action(law):
+    net = 0.5 * 1.5 * 0.75**2 - 0.25 * 2
+
+    system = _network(law)
+    assert isinstance(system.R, MassAction)
+    assert isinstance(system.R__reverse, MassAction)
+    assert [r.variable for r in system.R.reactants] == [system.A, system.B]
+    assert [r.variable for r in system.R__reverse.reactants] == [system.C]
+    _assert_derivatives(system, net)
+
+    system = _network(law, split_reversible=False)
+    assert type(system.R) is RateLaw
+    assert not hasattr(system, "R__reverse")
+    _assert_derivatives(system, net)
+
+
+@mark.parametrize(
+    "law",
+    [
+        "k1",
+        "k1 * A * B",  # not the stoichiometry of B
+        "k1 * A * B^2 / (k2 + A)",
+        "k1 * A * B^n",  # the exponent can change
+        "k1 * A * B^2 + k2 * C",  # not a reverse reaction
+        "-k1 * A * B^2",
+        "k1 * A * B^2 * time",
+        "total * A * B^2",  # depends on variables through a later rule
+        "k1 * E * A * B^2",  # E is not in the reaction
+        "k1 * A * B^2 - k2 * C - k1 * E",
+        "k1 * exp(A)",
+    ],
+)
+def test_not_mass_action(law):
+    system = _network(law)
+    assert type(system.R) is RateLaw
+    assert not hasattr(system, "R__reverse")
+
+
+def test_mass_action_with_catalyst():
+    # A modifier is both a reactant and a product.
+    system = _network("k1 * E * A * B^2 - k2 * C * E", modifiers="E")
+    assert isinstance(system.R, MassAction)
+    assert isinstance(system.R__reverse, MassAction)
+    _assert_derivatives(system, 3 * (0.5 * 1.5 * 0.75**2 - 0.25 * 2))
+    assert _derivatives(system)["E"] == 0
+
+
+def test_constant_species_as_parameters():
+    law = "k1 * X * A * B^2"
+    rate = 0.5 * 1.25 * 1.5 * 0.75**2
+
+    system = _network(law)
+    assert isinstance(system.X, Variable)
+    assert type(system.R) is RateLaw
+    _assert_derivatives(system, rate)
+
+    system = _network(law, constant_species_as_parameters=True)
+    assert isinstance(system.X, Parameter)
+    assert system.X.default == 1.25
+    assert isinstance(system.A, Variable)
+    assert isinstance(system.R, MassAction)
+    _assert_derivatives(system, rate)
+
+
+def test_species_changed_by_event_is_not_a_parameter():
+    trigger = "<apply><lt/><ci> S </ci><cn> 5 </cn></apply>"
+    body = _REFILL.format(events=_event(trigger, {"S": "<cn> 10 </cn>"}))
+    body = body.replace('boundaryCondition="false"', 'boundaryCondition="true"')
+    system = loads(_sbml(body), name="model", constant_species_as_parameters=True)
+    assert isinstance(system.S, Variable)
+
+
+def test_reaction_id_in_math_is_the_net_rate_of_a_split_reaction():
+    body = _DECAY.replace(
+        _math("<apply><times/><ci> k </ci><ci> A </ci></apply>"), _infix("k*A - k*B")
+    )
+    body += f"""
+    <listOfParameters>{_K}<parameter id="flux" constant="false"/></listOfParameters>
+    <listOfRules>
+      <assignmentRule variable="flux">{_math("<ci> R1 </ci>")}</assignmentRule>
+    </listOfRules>"""
+    system = loads(_sbml(body), name="model")
+    assert isinstance(system.R1__reverse, MassAction)
+    result = (
+        Simulator(system)
+        .with_transform({"A": system.A, "B": system.B, "flux": system.flux})
+        .solve(save_at=np.linspace(0, 2, 5))
+    )
+    np.testing.assert_allclose(result["flux"], 0.5 * (result["A"] - result["B"]))
+
+
+@mark.parametrize("law", ["k1 * A * B^2 - k2 * C", "k1 * A / (k2 + A)"])
+def test_imported_reactions_in_subsystem(law):
+    Model = _network(law)
+
+    class Big(System):
+        x: Variable = initial(default=1.5)
+        k: Parameter = assign(default=0.5)
+        model = Model(A=x, k1=k)
+
+    inner, outer = _derivatives(Model), _derivatives(Big)
+    np.testing.assert_allclose(outer["x"], inner["A"])
+    np.testing.assert_allclose(outer["model.B"], inner["B"])
+    np.testing.assert_allclose(outer["model.C"], inner["C"])
