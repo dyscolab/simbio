@@ -3,6 +3,7 @@ from .. import (
     RateLaw,
     Reactant,
     System,
+    as_concentration,
     assign,
     reaction_initial,
 )
@@ -65,7 +66,9 @@ class MichaelisMentenEqApprox(System):
     reaction = RateLaw(
         reactants=[S],
         products=[P],
-        rate_law=maximum_velocity * S.variable / (dissociation_constant + S.variable),
+        rate_law=maximum_velocity
+        * as_concentration(S.variable)
+        / (dissociation_constant + as_concentration(S.variable)),
     )
 
 
@@ -77,5 +80,7 @@ class MichaelisMentenQuasiSSAprox(System):
     reaction = RateLaw(
         reactants=[S],
         products=[P],
-        rate_law=maximum_velocity * S.variable / (michaelis_constant + S.variable),
+        rate_law=maximum_velocity
+        * as_concentration(S.variable)
+        / (michaelis_constant + as_concentration(S.variable)),
     )

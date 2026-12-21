@@ -19,7 +19,7 @@ three things to poincare's existing reaction primitives:
 simbio does **not** have its own simulator or compiler. Simulation is
 `poincare.Simulator`, and stochastic simulation is
 `poincare.reactions.rebop.RebopSimulator`, re-exported here. `Reactant`,
-`RateLaw`, `MassAction`, `AbsoluteRateLaw` and `System` are also defined in
+`RateLaw`, `MassAction`, `AbsoluteRateLaw`, `AbsoluteMassAction` and `System` are also defined in
 poincare and only re-exported by `simbio/__init__.py`. Typical tasks are
 fixing compartment and volume semantics, adding reaction motifs, and
 widening SBML/MathML support.
@@ -29,7 +29,7 @@ widening SBML/MathML support.
 | Path | Responsibility | Touch when |
 | --- | --- | --- |
 | `src/simbio/__init__.py` | Public namespace. Re-exports poincare symbols and adds simbio ones | Changing the public API |
-| `src/simbio/core.py` | `Species` (a `Variable` with a `concentration` flag), `Volume`, `Compartment`, constructors (`amount`, `concentration`, `reaction_amount`, `reaction_concentration`, `volume`), `compensate_volume` / `make_concentration` registrations | Compartment and volume semantics |
+| `src/simbio/core.py` | `Species` (a `Variable` with a `concentration` flag), `ParameterVolume`, `VariableVolume`, their union `Volume`, `Compartment`, constructors (`amount`, `concentration`, `reaction_amount`, `reaction_concentration`, `volume`), registrations of the poincare hooks for volumes | Compartment and volume semantics |
 | `src/simbio/reactions/` | Reaction motifs as `System` subclasses (`single.py`, `compound.py`, `enzymatic.py`) | Adding or fixing a motif |
 | `src/simbio/io/sbml/` | `from_libsbml.Converter` (libsbml → dataclasses in `types.py`) and `importer.SBMLImporter` (dataclasses → dynamic poincare `System`), `load`/`loads` | SBML support |
 | `src/simbio/io/mathML/` | MathML ↔ symbolite (`importer.py`, `exporter.py`, `to_symbolite.py`, `symbol.py`) | Math expression import and export |
@@ -40,24 +40,29 @@ widening SBML/MathML support.
 
 ## Architecture and core abstractions
 
-- **Volume compensation through poincare hooks.** poincare's `RateLaw`
-  passes each species' rate through the singledispatch function
-  `compensate_volume(species, rhs, reaction_is_concentration)`. simbio
-  registers an implementation for `Species`:
+- **Amounts are the state.** The solver integrates the amount of every species in a
+  `Compartment`, so the conserved quantity is explicit. simbio registers
+  `poincare.types.state_factor` for `Species`: the factor of a concentration species is
+  the volume, and that of an amount is 1. Everywhere else (rate laws, events, initials,
+  outputs, transforms) the species is the quantity it was declared as. poincare does the
+  conversions when compiling, and knows nothing about volumes.
 
-  - a concentration species fed by an amount reaction divides by the volume
-    of its enclosing `Compartment`,
-  - an amount species fed by a concentration reaction multiplies by it.
+- **Volumes in reactions** go through other poincare hooks, in `reactions/reactions.py`:
 
-  `make_concentration` turns amount species into concentrations for
-  `MassAction` rate laws. The enclosing compartment is found by walking
-  `Node.parent` (`first_system_parent`).
+  - `get_size(species)`: the volume, which `RateLaw` and `MassAction` use to check that all
+    their species are in one place. The `Absolute*` reactions don't need it.
+  - `compensate_volume(species, rhs, reaction_is_concentration)`: converts the rate of
+    a reaction to the quantity of the species, before `state_factor` applies.
+  - `make_concentration(species)`: used by mass action rates and `as_concentration`.
 
-- **Compartments.** `Compartment(System, abstract=True)` must declare
-  **exactly one** `Volume`, checked in `__init_subclass__`. `Volume.__set_name__`
-  stores the volume on its class as `_simbio_volume`. Species and volumes
-  of a compartment cannot be linked to outside nodes. Only initial values
-  can be passed in.
+  All find the volume with `get_volume`, which walks `Node.parent` to the innermost
+  `Compartment`, through any `System` in between. Parents are only complete when the
+  classes are, so reactions calculate their equations when asked, not when created.
+
+- **Compartments.** `Compartment(System, abstract=True)` must declare **exactly one**
+  `Volume`, checked in `__init_subclass__`. `volume()` creates a `ParameterVolume` (a value
+  or an expression), or a `VariableVolume` (which can have an equation) if `dynamic=True`. Species and `VariableVolume`s of a compartment cannot be linked to outside
+  variables, but a `ParameterVolume` can follow them. Only initial values can be passed in, including expressions of `Parameter`s.
 
 - **Reaction motifs** are ordinary poincare `System`s whose `Reactant`
   fields are combined into `MassAction` or `RateLaw`. Stoichiometry can be
@@ -81,9 +86,10 @@ Verified:
   `test_core.py` builds every amount/concentration × `RateLaw`/`AbsoluteRateLaw`/`MassAction`
   combination and checks it against a hand-written volume-scaled `System`.
   This includes time-varying volumes (`test_changing_volume`) and nested
-  compartments. Any change to `core.py` must keep these equalities.
+  compartments. Amounts are conserved in every case. An event that sets a
+  concentration converts it with the volume from before the event, as in SBML (`test_events`). Any change to `core.py` must keep these equalities.
 - **Exactly one `Volume` per `Compartment`. No external `Species` or
-  `Volume` may be passed in** (`test_no_volume_in_compartment`,
+  `VariableVolume` may be passed in** (`test_no_volume_in_compartment`,
   `test_more_than_one_volume_in_compartment`, `test_no_external_species_in_nested_compartment`).
 - **Every reaction motif must instantiate and simulate** with all required
   arguments set to 1 (`reactions/test_reactions.py` discovers motifs
@@ -160,8 +166,8 @@ changed files.
 - Prefer equivalence tests (compartment model against hand-scaled model),
   conservation checks (for example `A + AB` constant under binding) and
   analytic solutions over smoke tests.
-- When results are not bit-identical, use relative tolerances as in
-  `test_changing_volume` (1 %). Do not widen them without a reason.
+- When results are not bit-identical, use tight solver tolerances and relative
+  comparisons, as in `test_changing_volume`. Do not widen them without a reason.
 - **Never** add or raise entries in `atol_factor.csv`, add `xfail`s, or
   broaden the exception filters in `test_sbml_test_suite.py` to make a
   regression pass. New entries need a model-specific justification that you
@@ -170,7 +176,7 @@ changed files.
 ## Ecosystem compatibility
 
 - simbio depends on `poincare>=1.2.0` and uses its internals: `poincare._node.Node`/`NodeMapper`,
-  `poincare.reactions.reactions.compensate_volume`/`make_concentration`, `poincare.types`,
+  `poincare.reactions.reactions.compensate_volume`/`make_concentration`/`get_size`, `poincare.types` (`state_factor`),
   `poincare.compile.depends_on_at_least_one_variable_or_time`, `poincare.printing.latex`.
   If one of these looks wrong, fix it in poincare. Its AGENTS.md then
   requires running the simbio and jablonski suites against that change.

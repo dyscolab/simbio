@@ -35,8 +35,9 @@ class Network(System):
   changes by `±stoichiometry · rate law`.
 - `RateLaw(rate_law=expr)`: you supply the full rate law (Hill, Michaelis–Menten,
   inhibition…), interpreted as concentration/time.
-- `AbsoluteRateLaw(rate_law=expr)`: the rate law is amount/time. It only differs from
-  `RateLaw` inside a `Compartment`.
+- `AbsoluteRateLaw(rate_law=expr)` and, in newer simbio, `AbsoluteMassAction(rate=k)`: the
+  rate is amount/time. They only differ from `RateLaw` and `MassAction` inside a
+  `Compartment`, and are the ones to use between compartments.
 - **Modulators (catalysts, repressors)** that appear in a rate law but are not consumed
   can be listed on both sides (`reactants=[p], products=[m, p]`). That keeps them visible
   to stochastic simulation and to the reaction graph. For ODEs alone it is optional.
@@ -103,42 +104,80 @@ class HillActivation(System):
 ```python
 from simbio import (Compartment, Species, Volume, amount, concentration, volume,
                     MassAction, RateLaw, AbsoluteRateLaw, Parameter, assign)
+# newer: AbsoluteMassAction, as_concentration, ParameterVolume, VariableVolume
 
 class Cell(Compartment):
     V: Volume = volume(default=2 * u.L)              # exactly one Volume per Compartment
-    A: Species = concentration(default=2 * u.mM)     # tracked as concentration
-    B: Species = amount(default=3 * u.mmol)          # tracked as amount
+    A: Species = concentration(default=2 * u.mM)     # a concentration
+    B: Species = amount(default=3 * u.mmol)          # an amount
     AB: Species = concentration(default=0 * u.mM)
     kon: Parameter = assign(default=1 / u.mM / u.s)
     binding = MassAction(reactants=[A, B], products=[AB], rate=kon)
 ```
 
-How simbio converts with the compartment volume `V`:
+In newer simbio (not on PyPI yet), the simulation integrates the **amount** of every
+species in a `Compartment`, so amounts are conserved. The species is still what you
+declared, a concentration or an amount, in rate laws, events, initial values, outputs and
+transforms: `Cell.A * Cell.V` is always the amount if `A` is a concentration.
 
-| Reaction type | Concentration species | Amount species |
+| Reaction type | Its rate is | Species can be |
 | --- | --- | --- |
-| `RateLaw` / `MassAction` (concentration/time) | as written | × V |
-| `AbsoluteRateLaw` (amount/time) | ÷ V | as written |
-| Inside a `MassAction` rate law | used as is | divided by V (→ concentration) |
+| `MassAction` / `RateLaw` | concentration/time | in one compartment |
+| `AbsoluteMassAction` *(newer)* / `AbsoluteRateLaw` | amount/time | in any compartments |
 
-Rules and pitfalls:
+`MassAction` and `AbsoluteMassAction` use the concentration of each reactant, also if it is
+an amount. In a `RateLaw`, each species is used as it was declared. Use
+`as_concentration(S)` *(newer)* in a rate law to get the concentration of any species.
 
-- A `Compartment` needs **exactly one** `Volume`. Zero or two raises `AttributeError`.
-- **Inside a Compartment with amount species, write reactions directly with `MassAction`,
-  `RateLaw` and `AbsoluteRateLaw`.**
-  - Motifs from `simbio.reactions` are subsystems and don't see the compartment volume.
-  - With units they fail (`PintError: Units are defined inconsistently`).
-  - Without units they **silently skip the volume conversion**.
-  - Motifs are fine when all species are concentrations, because no conversion is needed.
-- `Volume` is a variable. Give it an equation for growing compartments:
-  `growth = V.derive() << rate`. A *concentration* species keeps its concentration as `V`
-  grows, which effectively creates matter. Track amounts and report concentrations with a
-  transform (`with_transform({"A_conc": Cell.A / Cell.V}, append=True)`).
+Rules and pitfalls (newer simbio):
+
+- A `Compartment` needs **exactly one** volume. Zero or two raise `AttributeError`.
+  `volume(default=...)` creates a `ParameterVolume`, given by a value or by an expression
+  such as `1 + 0.1 * t`. Like other parameters, it is only in the output if a transform
+  asks for it. `volume(default=..., dynamic=True)` creates a `VariableVolume`, needed for
+  an equation (`V.derive() << ...`). Events can change both, but one that changes a
+  `ParameterVolume` to an expression of itself, such as `{V: V / 2}`, needs
+  `frozen=True`. Up to simbio 1.3.1, there is no `dynamic` argument: every volume can have
+  an equation.
+- **Reactions between compartments must be absolute.** `MassAction` and `RateLaw` raise
+  `ValueError` if their species are in different volumes. For a passive exchange, the
+  rate is the permeability times the contact area:
+
+  ```python
+  class Model(System):
+      medium = Medium()  # Compartments with a species A each
+      cell = Cell()
+      PS: Parameter = assign(default=2 * u.fL / u.s)   # permeability × area
+      enter = AbsoluteMassAction(reactants=[medium.A], products=[cell.A], rate=PS)
+      leave = AbsoluteMassAction(reactants=[cell.A], products=[medium.A], rate=PS)
+  ```
+
+- **Growth dilutes.** With `dynamic=True` and `growth = V.derive() << rate`, concentrations go down as `V`
+  grows. Do not add a dilution term. An event that changes `V` also keeps the amounts.
+- **An event that changes `V` and a concentration in it** uses `V` from *before* the event
+  to convert the new concentration to an amount, as in SBML. With `{V: V / 2, A: A / 2}`,
+  half of the amount is left and the concentration `A` does not change (cell division).
+  With `{V: V / 2, A: A}`, the amount stays and `A` doubles.
+- An equation `A.derive() << f` of a concentration works as a reaction with rate `f`
+  (concentration/time): it adds up with the reactions, and the dilution is on top.
+- Motifs from `simbio.reactions` work with amounts and concentrations. In your own motifs
+  with a `RateLaw`, write `as_concentration(S.variable)`. Species of a motif that are
+  plain `Variable`s are not in the compartment: they are not diluted, and they raise
+  `ValueError` in a reaction with amounts. Declare them as `Species`.
+- Compartments can be nested, but **their `Species` and `Volume` cannot be linked to
+  outside variables** (`TypeError`). Give them initial values: numbers, quantities,
+  `Parameter`s or expressions of them, as in `Inner(A=2 * p, V=v0)`. Only a
+  `ParameterVolume` can follow an outside variable.
+- Small volumes need no special `atol`: it applies to the declared quantity, not to the
+  amount that is integrated. Use
+  `sim.with_tolerances(atol={Cell.A: 1 * u.pM, Cell.B: 1e-3 * u.amol})`.
+- `reaction_amount()` and `reaction_concentration()` create `Reactant` fields backed by
+  `Species`, for motif-style subsystems.
 - Growing cell, Michaelis–Menten with amounts (tested pattern):
 
   ```python
   class Cell(Compartment):
-      V: Volume = volume(default=1 * u.pL)
+      V: Volume = volume(default=1 * u.pL, dynamic=True)
       E: Species = amount(default=1e-18 * u.mol)
       S: Species = amount(default=1e-16 * u.mol)
       ES: Species = amount(default=0 * u.mol)
@@ -155,11 +194,16 @@ Rules and pitfalls:
   ```
 
   Setting `growth_rate` to 0 with `with_values` gives the constant-volume limit.
-- Compartments can be nested, but **their `Species` and `Volume` cannot be linked to
-  outside components** (`TypeError`). Only initial values (numbers or quantities) and
-  plain `Parameter`s/`Variable`s can be passed: `Inner(A=5, T=outer_T)`.
-- `reaction_amount()` and `reaction_concentration()` create `Reactant` fields backed by
-  `Species`, for motif-style subsystems.
+
+**In simbio 1.3.1 and older:**
+
+- A concentration species keeps its concentration as `V` grows, which creates matter. Track
+  amounts, and report concentrations with a transform.
+- A `MassAction` or `RateLaw` between compartments does not conserve matter if their
+  volumes are different. Use `AbsoluteRateLaw`.
+- Motifs from `simbio.reactions` don't see the volume. With amount species, they fail with
+  units (`PintError: Units are defined inconsistently`), and without units they
+  **silently skip the volume conversion**. Write the reactions directly in the compartment.
 
 ## SBML, BioModels and MathML
 

@@ -11,7 +11,7 @@ Names marked *(newer)* exist only after simbio 1.2.0.
 
 | Module | Names | Reference |
 | --- | --- | --- |
-| `simbio` | re-exports from poincare (`System`, `Variable`, `Parameter`, `Constant`, `Independent`, `Simulator`, `initial`, `assign`, `Reactant`, `reaction_initial`, `RateLaw`, `MassAction`, `AbsoluteRateLaw`, `Event` *(newer)*) plus `Compartment`, `Species`, `Volume`, `amount`, `concentration`, `volume`, `reaction_amount`, `reaction_concentration`, `model_report`, `notebook_report` *(newer)* | [simbio.md](simbio.md) |
+| `simbio` | re-exports from poincare (`System`, `Variable`, `Parameter`, `Constant`, `Independent`, `Simulator`, `initial`, `assign`, `Reactant`, `reaction_initial`, `RateLaw`, `MassAction`, `AbsoluteRateLaw`, `AbsoluteMassAction` *(newer)*, `as_concentration` *(newer)*, `Event` *(newer)*) plus `Compartment`, `Species`, `Volume`, `ParameterVolume` *(newer)*, `VariableVolume` *(newer)*, `amount`, `concentration`, `volume`, `reaction_amount`, `reaction_concentration`, `model_report`, `notebook_report` *(newer)* | [simbio.md](simbio.md) |
 | `simbio.reactions` (`.single`, `.compound`, `.enzymatic`) | `Creation`, `AutoCreation`, `Destruction`, `Conversion`, `Synthesis`, `Dissociation`, `ReversibleSynthesis`, `Equilibration`, `CatalyzeConvert`, `MichaelisMenten`, `MichaelisMentenEqApprox`, `MichaelisMentenQuasiSSAprox` | [simbio.md](simbio.md#reaction-motifs) |
 | `simbio.io.sbml` | `load`, `loads` (Python ≥ 3.14 with 1.2.0) | [simbio.md](simbio.md#sbml-biomodels-and-mathml) |
 | `simbio.io.biomodels` | `load` | same |
@@ -24,6 +24,6 @@ Names marked *(newer)* exist only after simbio 1.2.0.
 
 ## Internal helpers (don't use)
 
-`simbio.core.first_system_parent`, `is_instance_or_subclass`,
+`simbio.core.get_volume`, `first_system_parent`, `is_instance_or_subclass`,
 `simbio.io.sbml.substitute_by_name.call_substitute_by_name` / `value_substitute_by_name`,
 and anything whose name starts with `_`.

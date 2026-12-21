@@ -17,6 +17,14 @@
 - Whole-number exponents in SBML and MathML are imported as integers (`x**2` instead of `x**2.0`).
 - A reaction id inside SBML math stands for that reaction's rate.
 - SBML import supports `max`, `min`, `rem`, `quotient`, `rateOf` and rational numbers (as `Fraction`). Calls to functions that the model does not define raise an error with the function's name.
+- Breaking: the simulation integrates the amount of every species in a `Compartment`, so amounts are conserved. Species declared as concentrations are diluted when the volume grows, by an equation or by an event. Before, they kept their concentration, which created matter. Inputs, outputs and transforms still use the quantity of each species. If an event changes a volume and a concentration in it, the new concentration is converted to an amount with the volume from before the event, as in SBML.
+- Breaking: a `MassAction` or `RateLaw` with species in different compartments raises `ValueError`. It did not conserve matter if their volumes were different. Use the new `AbsoluteMassAction`, or `AbsoluteRateLaw`, whose rates are amounts per time.
+- Breaking: `volume()` creates a `ParameterVolume`, given by a value or by an expression such as `1 + 0.1 * t`. It is a parameter, so it is only in the output if a transform asks for it. A volume with an equation needs `volume(dynamic=True)`, which creates a `VariableVolume`. An event that changes a `ParameterVolume` to an expression of itself, such as `{V: V / 2}`, needs `frozen=True`. `Volume` is now the union of both, for annotations and `isinstance`.
+- Reactions and motifs in a `System` inside a `Compartment` use its volume, so the motifs of `simbio.reactions` work with amounts. Added `as_concentration` for the rate laws of motifs.
+- A `Compartment` takes `Parameter`s and expressions as initial values of its species and volume.
+- A reaction of amounts with a plain `Variable` in a `Compartment` raises `ValueError`, as its units are not defined. Declare the variable as a species.
+- Reports show the equation of a concentration in a volume that changes as that of its amount, `1/V d(V A)/dt`.
+- Requires an unreleased version of poincare.
 
 ## 1.3.1
 

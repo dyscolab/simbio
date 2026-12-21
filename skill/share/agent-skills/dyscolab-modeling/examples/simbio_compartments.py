@@ -1,8 +1,8 @@
 """Reversible binding A + B <-> AB in a simbio Compartment.
 
-Checks: mass conservation, the analytic equilibrium, and that tracking AB as an
-amount in a 2 L compartment gives the same concentration as tracking it as a
-concentration.
+Checks: mass conservation, the analytic equilibrium, that declaring AB as an
+amount in a 2 L compartment gives the same concentration as declaring it as a
+concentration, and the exchange between two compartments of different volumes.
 """
 
 import numpy as np
@@ -11,10 +11,12 @@ import pint
 from poincare import SteadyState, solvers  # simbio does not re-export these
 from simbio import (
     Compartment,
+    AbsoluteMassAction,  # newer than simbio 1.3.1
     MassAction,
     Parameter,
     Simulator,
     Species,
+    System,
     Volume,
     amount,
     assign,
@@ -39,12 +41,10 @@ class Binding(Compartment):
 
 
 class BindingAmountAB(Compartment):
-    """Same system, but AB is tracked as an amount (mmol) instead of a concentration.
+    """Same system, but AB is declared as an amount (mmol) instead of a concentration.
 
-    With amount species, write the reactions directly in the Compartment.
-    Motifs from simbio.reactions are subsystems and do not see the compartment
-    volume (simbio 1.2.0): with units they fail, without units they silently
-    skip the volume conversion.
+    In simbio 1.3.1 and older, motifs from simbio.reactions do not see the volume, so
+    write the reactions of amount species directly in the Compartment, as here.
     """
 
     V: Volume = volume(default=2 * u.L)
@@ -85,6 +85,47 @@ np.testing.assert_allclose(
     rtol=1e-6,
     atol=1e-12,
 )
+
+
+# Passive exchange. The rate is the permeability times the area of the membrane, in
+# volume/time. Its reactions are absolute, as each species is in its own volume.
+class Medium(Compartment):
+    V: Volume = volume(default=10 * u.pL)
+    A: Species = concentration(default=1 * u.mM)
+
+
+class Cell(Compartment):
+    V: Volume = volume(default=1 * u.pL)
+    A: Species = concentration(default=0 * u.mM)
+
+
+class Exchange(System):
+    medium = Medium()
+    cell = Cell()
+    PS: Parameter = assign(default=0.5 * u.pL / u.s)
+    enter = AbsoluteMassAction(reactants=[medium.A], products=[cell.A], rate=PS)
+    leave = AbsoluteMassAction(reactants=[cell.A], products=[medium.A], rate=PS)
+
+
+A_out, A_in = Exchange.medium.A, Exchange.cell.A
+exchange = (
+    Simulator(Exchange)
+    .with_tolerances(rtol=1e-9, atol=1e-9 * u.mM)
+    .with_times(save_at=save_at)
+    .with_transform(
+        {
+            "out": A_out,
+            "in": A_in,
+            "total": A_out * Exchange.medium.V + A_in * Exchange.cell.V,
+        }
+    )
+    .solve()
+)
+total = exchange["total"].pint.to(u.fmol).pint.dequantify().values
+np.testing.assert_allclose(total, 10, rtol=1e-6)  # 1 mM in 10 pL
+for name in ("out", "in"):  # the same concentration on both sides
+    final = exchange[name].pint.to(u.mM).pint.dequantify().values[-1]
+    np.testing.assert_allclose(final, 10 / 11, rtol=1e-5)
 
 if __name__ == "__main__":
     import matplotlib.pyplot as plt

@@ -9,10 +9,12 @@ from poincare import (
     initial,
 )
 from poincare.reactions import (
+    AbsoluteMassAction,
     AbsoluteRateLaw,
     MassAction,
     RateLaw,
     Reactant,
+    as_concentration,
     reaction_initial,
 )
 
@@ -20,6 +22,8 @@ from .core import (
     Compartment,
     Species,
     System,
+    ParameterVolume,
+    VariableVolume,
     Volume,
     amount,
     concentration,
@@ -44,8 +48,11 @@ __all__ += [
     "Reactant",
     "Species",
     "Volume",
+    "VariableVolume",
+    "ParameterVolume",
     "Parameter",
     "MassAction",
+    "AbsoluteMassAction",
     "RateLaw",
     "AbsoluteRateLaw",
     "initial",
@@ -55,6 +62,7 @@ __all__ += [
     "reaction_concentration",
     "reaction_amount",
     "volume",
+    "as_concentration",
     "model_report",
     "notebook_report",
 ]
