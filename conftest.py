@@ -1,3 +1,8 @@
+from pathlib import Path
+
+ROOT = Path(__file__).parent
+
+
 # def download_repressilator():
 #     file = Path("repressilator.sbml")
 #     if file.exists():
@@ -8,7 +13,7 @@
 
 
 def setup_readme():
-    with open("README.md") as readme, open("test_readme.txt", "w") as out:
+    with open(ROOT / "README.md") as readme, open(ROOT / "test_readme.txt", "w") as out:
         lines = iter(readme)
         for line in lines:
             if line.startswith("```python"):
